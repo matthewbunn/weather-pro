@@ -17,6 +17,7 @@ const LEGENDS = {
   wind: ['Calm', 'Strong', '#bae6fd,#fdba74,#f87171'],
 };
 
+const HINT = matchMedia('(hover: hover)').matches ? 'Point at the chart to read it' : 'Touch the chart to read it';
 const deg = (value) => (value == null ? '–' : `${Math.round(value)}°`);
 
 const STYLE = `
@@ -25,6 +26,7 @@ const STYLE = `
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; }
 button:focus-visible, a:focus-visible { outline: 2px solid #67e8f9; outline-offset: 2px; }
+[hidden] { display: none !important; }
 .icon { width: 22px; height: 22px; fill: currentColor; flex: none; display: block; }
 .glass { background: rgba(10, 16, 28, .74); border: 1px solid rgba(255, 255, 255, .18); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 
@@ -114,16 +116,46 @@ h2 { margin: 0; }
 .page section.do { padding: 14px; border-radius: 14px; background: rgba(103, 232, 249, .1); }
 .official { margin-top: 22px; min-height: 50px; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: 25px; background: #67e8f9; color: #082f36; font-weight: 700; text-decoration: none; }
 .areas { color: var(--muted); }
-@media (min-width: 900px) {
-  .sheet { left: auto; top: 16px; right: 16px; bottom: 16px; width: 420px; border-radius: 22px; border: 1px solid rgba(255, 255, 255, .12); }
-  .mapbox { height: 100%; } .handle { visibility: hidden; height: 14px; }
-  .bar.top, .lower { right: 452px; } .zoom { right: 456px; } .page { left: auto; width: 452px; }
+
+/* A phone on its side: the map and the sheet next to each other. */
+:host(.side) .mapbox { height: auto; bottom: 0; right: 380px; }
+:host(.side) .sheet { inset: 0 0 0 auto; width: 380px; border-radius: 0; border-top: 0; padding-top: 10px; }
+:host(.side) .page { left: auto; width: 380px; }
+:host(.side) .handle, :host(.wide) .handle { display: none; }
+
+/* A desktop: the map, everything about now and the days on the right, the hours along the bottom. */
+:host(.wide) { --side: 20px; --panel: clamp(360px, 30%, 460px); --dock: 262px; }
+:host(.wide.tall) { --dock: 404px; }
+:host(.wide) .mapbox { height: auto; right: var(--panel); bottom: var(--dock); }
+:host(.wide) .sheet { inset: 0 0 0 auto; width: var(--panel); border-radius: 0; border-top: 0; border-left: 1px solid rgba(255, 255, 255, .1); padding-top: 18px; }
+:host(.wide) .page { left: auto; width: var(--panel); }
+:host(.wide) .dock { position: absolute; left: 0; right: var(--panel); bottom: 0; height: var(--dock); z-index: 2; padding: 0 20px; overflow: hidden;
+  background: #101828; border-top: 1px solid rgba(255, 255, 255, .1); }
+:host(.wide) .tabs { display: none; }
+:host(.wide) .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); margin: 12px 0 0; padding: 0; }
+:host(.wide) .tile { min-width: 0; }
+:host(.wide) .daysbox { margin-top: 18px; }
+:host(.wide) .degrees { font-size: 84px; }
+:host(.wide) .sky { font-size: 20px; }
+:host(.wide) .lower { bottom: 12px; }
+:host(.wide) .zoom { bottom: 24px; }
+:host(.wide) .credit { margin-right: 60px; font-size: 11px; }
+:host(.wide) .chart { margin-top: 0; cursor: crosshair; }
+:host(.wide) .chart .read { position: absolute; right: 0; top: -38px; }
+:host(.wide) .hoursbox .strip { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .3) transparent; padding-bottom: 8px; margin-top: 4px; }
+:host(.wide) .hoursbox .strip::-webkit-scrollbar { display: block; height: 6px; }
+:host(.wide) .hoursbox .strip::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .3); border-radius: 3px; }
+
+@media (hover: hover) {
+  .glass:hover, .chips button:hover, .tabs button:hover, .foot button:hover, .back:hover { filter: brightness(1.35); }
+  .layers button[aria-pressed=true]:hover, .official:hover { filter: brightness(1.1); }
+  .alert:hover { background: color-mix(in srgb, var(--tone) 30%, #0d1422); }
 }
 @media (prefers-reduced-motion: reduce) { .page { animation: none; } :host(.slide) .sheet, :host(.slide) .mapbox { transition: none; } }
 `;
 
 class WeatherProApp extends HTMLElement {
-  #root; #get = null; #data = null; #failed = false; #map = null; #timer = 0; #tab = 'chart'; #part = 0;
+  #root; #get = null; #data = null; #failed = false; #map = null; #timer = 0; #tab = 'chart'; #part = ''; #wide = false; #tall = false;
   #alert = null; #snap = 1; #dragging = false; #size; #points = []; #asking = null; #soon = 0;
 
   constructor() {
@@ -148,9 +180,16 @@ class WeatherProApp extends HTMLElement {
         <div class="scroll"><div class="head"></div><div class="alerts"></div><div class="strip tiles"></div>
           <div class="tabs" role="tablist">${[['chart', 'Chart'], ['hours', 'Hourly'], ['days', '8 days']].map(([id, name]) =>
             `<button type="button" role="tab" data-tab="${id}">${name}</button>`).join('')}</div>
-          <div class="body"></div><div class="foot"></div></div></div>
+          <div class="dock"><div class="chartbox"></div><div class="hoursbox"></div></div><div class="daysbox"></div><div class="foot"></div></div></div>
       <div class="page" hidden></div>`;
     this.#root.addEventListener('click', (event) => this.#click(event));
+    // A mouse wheel only turns up and down, and these lists run sideways.
+    this.#root.addEventListener('wheel', (event) => {
+      const strip = event.target.closest('.strip');
+      if (!strip || !event.deltaY || event.deltaX || strip.scrollWidth <= strip.clientWidth) return;
+      event.preventDefault();
+      strip.scrollLeft += event.deltaY;
+    }, { passive: false });
     this.#bindHandle();
     this.#size = new ResizeObserver(() => this.#place());
   }
@@ -158,6 +197,7 @@ class WeatherProApp extends HTMLElement {
   connectedCallback() {
     this.#size.observe(this);
     document.addEventListener('visibilitychange', this.#wake);
+    document.addEventListener('keydown', this.#key);
     this.#timer = setInterval(() => { if (!document.hidden) this.#load(); }, EVERY_MS);
     try { this.#data ??= JSON.parse(localStorage.getItem(KEPT)); } catch { /* nothing kept */ }
     this.#place();
@@ -168,11 +208,16 @@ class WeatherProApp extends HTMLElement {
   disconnectedCallback() {
     this.#size.disconnect();
     document.removeEventListener('visibilitychange', this.#wake);
+    document.removeEventListener('keydown', this.#key);
     clearInterval(this.#timer);
     clearTimeout(this.#soon);
     this.#map?.stop();
     this.#map = null;
   }
+
+  #key = (event) => {
+    if (event.key === 'Escape' && this.#alert) { this.alert = null; this.#tell('alert-closed'); }
+  };
 
   #wake = () => {
     if (document.hidden) return;
@@ -279,35 +324,38 @@ class WeatherProApp extends HTMLElement {
     const { hourly, daily, current } = this.#data;
     // The hour that runs now comes first; the ones before it are over.
     const hours = hourly.filter((hour) => hour.time + 3600 > now);
-    if (this.#tab === 'days') {
+    const show = (tab) => this.#wide || this.#tab === tab;
+    if (!show('days')) this.#put('.daysbox', '');
+    else {
       const days = daily.filter((day) => day.time + 86400 > now);
       const low = Math.min(...days.map((d) => d.temperature_2m_min));
       const span = Math.max(1, Math.max(...days.map((d) => d.temperature_2m_max)) - low);
-      this.#put('.body', days.map((d, i) => `<div class="day"><b>${i ? clock.day(d.time) : 'Today'}</b><span title="${escape(skyWords(d.weather_code))}">${icon(skyIcon(d.weather_code))}</span>
+      this.#put('.daysbox', days.map((d, i) => `<div class="day"><b>${i ? clock.day(d.time) : 'Today'}</b><span title="${escape(skyWords(d.weather_code))}">${icon(skyIcon(d.weather_code))}</span>
         <span class="wet">${d.precipitation_probability_max >= 10 ? `${Math.round(d.precipitation_probability_max)}%` : ''}</span><span class="low-t">${deg(d.temperature_2m_min)}</span>
         <div class="range"><i style="--l:${((d.temperature_2m_min - low) / span * 100).toFixed(1)}%;--r:${(100 - (d.temperature_2m_max - low) / span * 100).toFixed(1)}%"></i></div><b>${deg(d.temperature_2m_max)}</b></div>`).join(''));
-      return;
     }
     if (hours.length < 3) {
-      this.#put('.body', '<div class="empty">The forecast is too old to show.</div>');
+      this.#put('.hoursbox', '');
+      this.#put('.chartbox', this.#tab === 'days' && !this.#wide ? '' : '<div class="empty">The forecast is too old to show.</div>');
       return;
     }
     hours[0] = { ...hours[0], temperature_2m: current.temperature_2m, wind_speed_10m: current.wind_speed_10m, wind_direction_10m: current.wind_direction_10m, weather_code: current.weather_code, now: true };
-    if (this.#tab === 'hours') {
-      this.#put('.body', `<div class="strip hours">${hours.slice(0, 36).map((h) => `<div class="hour"><span>${h.now ? 'Now' : clock.hour(h.time)}</span>${icon(skyIcon(h.weather_code, h.is_day))}
+    if (!(this.#wide ? this.#tall : show('hours'))) this.#put('.hoursbox', '');
+    else {
+      this.#put('.hoursbox', `<div class="strip hours">${hours.slice(0, 48).map((h) => `<div class="hour"><span>${h.now ? 'Now' : clock.hour(h.time)}</span>${icon(skyIcon(h.weather_code, h.is_day))}
         <b>${deg(h.temperature_2m)}</b><span class="wet">${h.precipitation_probability >= 10 ? `${Math.round(h.precipitation_probability)}%` : ''}</span><span>${Math.round(h.wind_speed_10m)} ${compass(h.wind_direction_10m)}</span></div>`).join('')}</div>`);
-      return;
     }
-    const parts = dayParts(hours, clock);
+    if (!show('chart')) { this.#put('.chartbox', ''); return; }
+    const parts = dayParts(hours, clock, this.#wide ? Math.min(48, hours.length) : 24);
     const part = parts.find((p) => p.name === this.#part) ?? parts[0];
-    this.#put('.body', `<div class="strip hours chips">${parts.map((p) => `<button type="button" data-part="${p.name}" aria-pressed="${p === part}">${p.name}</button>`).join('')}</div>
+    this.#put('.chartbox', `<div class="strip hours chips">${parts.map((p) => `<button type="button" data-part="${p.name}" aria-pressed="${p === part}">${p.name}</button>`).join('')}</div>
       <div class="chart">${this.#chart(hours.slice(part.start, part.end), clock)}</div>`);
     this.#bindChart(clock);
   }
 
   #chart(hours, clock) {
-    const width = Math.max(260, this.#$('.body').clientWidth || 340);
-    const [height, left, right, top, bottom] = [220, 34, 14, 34, 66];
+    const width = Math.max(260, this.#$('.chartbox').clientWidth || 340);
+    const [height, left, right, top, bottom] = [this.#wide ? 190 : 220, 34, 14, 34, 66];
     const temps = hours.map((h) => h.temperature_2m);
     const min = Math.floor((Math.min(...temps) - 2) / 5) * 5;
     const max = Math.ceil((Math.max(...temps) + 2) / 5) * 5;
@@ -325,8 +373,11 @@ class WeatherProApp extends HTMLElement {
     for (let t = Math.ceil(min / step) * step; t <= max; t += step) {
       marks += `<line x1="${left}" x2="${width - right}" y1="${y(t)}" y2="${y(t)}" stroke="rgba(255,255,255,.08)"/><text x="${left - 8}" y="${y(t) + 4}" text-anchor="end">${t}°</text>`;
     }
-    const each = Math.max(1, Math.ceil(hours.length / 6));
+    const each = Math.max(1, Math.ceil(hours.length / Math.max(6, Math.floor(width / 75))));
     points.forEach(({ x: px, y: py, h }, i) => {
+      if (i && clock.hourNumber(h.time) === 0 && hours.length > 24) {
+        marks += `<line x1="${px}" x2="${px}" y1="12" y2="${floor}" stroke="rgba(255,255,255,.2)" stroke-dasharray="3 4"/><text x="${px + 6}" y="16">${clock.day(h.time)}</text>`;
+      }
       const tall = h.precipitation_probability / 100 * 36;
       if (tall >= 2) marks += `<rect x="${(px - 3).toFixed(1)}" y="${(floor - tall).toFixed(1)}" width="6" height="${tall.toFixed(1)}" rx="2" fill="#3b82f6"/>`;
       if (i % each === 0) {
@@ -336,7 +387,7 @@ class WeatherProApp extends HTMLElement {
       }
     });
     const dot = hours[0].now ? `<circle cx="${points[0].x}" cy="${points[0].y}" r="4.5" fill="#22d3ee"/>` : '';
-    return `<div class="read">Touch the chart to read it</div><svg viewBox="0 0 ${width} ${height}" height="${height}" role="img" aria-label="Temperature, wind and chance of rain">
+    return `<div class="read">${HINT}</div><svg viewBox="0 0 ${width} ${height}" height="${height}" role="img" aria-label="Temperature, wind and chance of rain">
       <defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22d3ee" stop-opacity=".3"/><stop offset="1" stop-color="#22d3ee" stop-opacity="0"/></linearGradient></defs>
       <path d="${line}L${points.at(-1).x},${floor}L${points[0].x},${floor}Z" fill="url(#fade)"/>${marks}
       <path d="${line}" fill="none" stroke="#22d3ee" stroke-width="2.5" stroke-linecap="round"/>${dot}
@@ -359,6 +410,11 @@ class WeatherProApp extends HTMLElement {
     };
     chart.addEventListener('pointerdown', read);
     chart.addEventListener('pointermove', read);
+    chart.addEventListener('pointerleave', (event) => {
+      if (event.pointerType !== 'mouse') return;
+      chart.querySelector('.read').textContent = HINT;
+      chart.querySelector('.cursor').setAttribute('stroke-opacity', '0');
+    });
   }
 
   #renderAlert() {
@@ -402,7 +458,7 @@ class WeatherProApp extends HTMLElement {
     const layers = this.#map?.layers ?? {};
     for (const button of this.#root.querySelectorAll('[data-layer]')) button.setAttribute('aria-pressed', Boolean(layers[button.dataset.layer]));
     this.#put('.play', `${icon(this.#map?.playing ? 'pause' : 'play')}${escape(this.#map?.radarLabel || 'Play radar')}`);
-    const on = ['radar', 'temp', 'wind'].filter((name) => layers[name]).slice(0, 2);
+    const on = ['radar', 'temp', 'wind'].filter((name) => layers[name]).slice(0, this.#wide ? 3 : 2);
     this.#put('.legend', this.#map?.missing ? 'Map layer not available now' : `<span class="keys" style="padding:0">${on.map((name) => {
       const [from, to, colors] = LEGENDS[name];
       const ends = name === 'temp' && this.#data?.metric ? ['-15°', '38°'] : [from, to];
@@ -431,12 +487,32 @@ class WeatherProApp extends HTMLElement {
 
   #place(top = SNAPS[this.#snap] * this.clientHeight) {
     if (this.#dragging && arguments.length === 0) return;
+    this.#shape();
     this.style.setProperty('--top', `${Math.round(top)}px`);
-    this.#$('.mapbox').classList.toggle('low', top < 230);
-    this.#$('.mapbox').classList.toggle('snug', top < 340);
+    this.#$('.mapbox').classList.toggle('low', this.#flat && top < 230);
+    this.#$('.mapbox').classList.toggle('snug', this.#flat && top < 340);
     this.#map?.resize();
-    if (this.#data && !arguments.length) { this.#$('.body').shown = null; this.#render(); }
+    if (this.#data && !arguments.length) { this.#$('.chartbox').shown = null; this.#render(); }
   }
+
+  /** Picks the layout from the room there is, which in Home Assistant is less than the window. */
+  #shape() {
+    const [w, h] = [this.clientWidth, this.clientHeight];
+    const wide = w >= 900 && h >= 560;
+    this.#wide = wide;
+    this.#tall = h >= 820;
+    this.#flat = !wide && !(w >= 700 && h < 560);
+    this.classList.toggle('wide', wide);
+    this.classList.toggle('tall', wide && this.#tall);
+    this.classList.toggle('side', !wide && !this.#flat);
+    // On a desktop the hours leave the sheet and lie along the bottom.
+    const dock = this.#$('.dock');
+    const inSheet = Boolean(dock.closest('.sheet'));
+    if (wide && inSheet) this.#$('.sheet').before(dock);
+    else if (!wide && !inSheet) this.#$('.tabs').after(dock);
+  }
+
+  #flat = true; // the sheet lies over the map and can be dragged
 
   #bindHandle() {
     const handle = this.#$('.handle');

@@ -81,12 +81,12 @@ export function until(seconds, now, clock) {
   return clock.date(seconds) === clock.date(now) ? time : `${clock.weekday(seconds)} ${time}`;
 }
 
-const PARTS = [['Next 24h', null], ['Morning', 5, 12], ['Afternoon', 12, 17], ['Evening', 17, 22], ['Night', 22, 5]];
+const PARTS = [['', null], ['Morning', 5, 12], ['Afternoon', 12, 17], ['Evening', 17, 22], ['Night', 22, 5]];
 
 /** The next morning, evening and so on, by the clock of the place. `hours` start with the one that runs now. */
-export function dayParts(hours, clock) {
+export function dayParts(hours, clock, ahead = 24) {
   const parts = PARTS.map(([name, from, to]) => {
-    if (from === null) return { name, start: 0, end: 24 };
+    if (from === null) return { name: `Next ${ahead}h`, start: 0, end: ahead };
     const inside = (hour) => {
       const h = clock.hourNumber(hour.time);
       return from < to ? h >= from && h < to : h >= from || h < to;

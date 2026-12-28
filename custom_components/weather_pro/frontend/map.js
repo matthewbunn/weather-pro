@@ -118,6 +118,10 @@ export class WeatherMap {
       const mark = Math.floor(Date.now() / 300000);
       frame = window.L.tileLayer(`${name}/{z}/{x}/{y}.png?t=${mark}`, { opacity: 0, maxZoom: 13, maxNativeZoom: 10, className: 'radar' });
       frame.ready = new Promise((done) => { frame.once('load', done); });
+      // An empty map must not pass for a dry one: say when pictures are on their way or missing.
+      frame.on('loading', () => { frame.busy = true; frame.missed = 0; this.#onChange(); });
+      frame.on('tileerror', () => { frame.missed += 1; });
+      frame.on('load', () => { frame.busy = false; this.#onChange(); });
       frame.addTo(this.#map);
       this.#frames.set(ago, frame);
     }
@@ -139,6 +143,9 @@ export class WeatherMap {
   get radarLabel() {
     if (!this.layers.radar) return '';
     if (this.#loading) return 'Loading…';
+    const frame = this.#frames.get(this.ago);
+    if (frame?.busy && !this.playing) return 'Loading…';
+    if (frame?.missed) return 'Radar incomplete';
     return this.ago ? `${this.ago} min ago` : 'Radar now';
   }
 
@@ -186,14 +193,14 @@ export class WeatherMap {
   /** Temperature, and wind as east and north parts, between the known points. */
   #at(lat, lon) {
     const g = this.#grid;
-    const x = (lon - g.west) / (g.east - g.west) * (g.size - 1);
-    const y = (lat - g.south) / (g.north - g.south) * (g.size - 1);
-    if (x < 0 || y < 0 || x > g.size - 1 || y > g.size - 1) return null;
-    const [x0, y0] = [Math.min(Math.floor(x), g.size - 2), Math.min(Math.floor(y), g.size - 2)];
+    const x = (lon - g.west) / (g.east - g.west) * (g.cols - 1);
+    const y = (lat - g.south) / (g.north - g.south) * (g.rows - 1);
+    if (x < 0 || y < 0 || x > g.cols - 1 || y > g.rows - 1) return null;
+    const [x0, y0] = [Math.min(Math.floor(x), g.cols - 2), Math.min(Math.floor(y), g.rows - 2)];
     const out = { temp: 0, east: 0, north: 0 };
     for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
       const share = (dx ? x - x0 : 1 - x + x0) * (dy ? y - y0 : 1 - y + y0);
-      const [temp, speed, from] = g.points[(y0 + dy) * g.size + x0 + dx];
+      const [temp, speed, from] = g.points[(y0 + dy) * g.cols + x0 + dx];
       const angle = from * Math.PI / 180;
       out.temp += share * temp;
       out.east -= share * speed * Math.sin(angle);
@@ -267,7 +274,7 @@ export class WeatherMap {
     const step = () => {
       if (!this.#map || !this.layers.wind) return;
       const { pen, w, h } = this.#fit(this.#wind);
-      const count = Math.min(500, Math.round(w * h / 900));
+      const count = Math.min(900, Math.round(w * h / 900));
       while (this.#particles.length < count) {
         this.#particles.push({ x: Math.random() * w, y: Math.random() * h, life: 20 + Math.random() * 60 });
       }

@@ -4,9 +4,12 @@
 
 ![Four phones: the weather with two alerts, the radar with wind, the eight-day list, and one alert in full](docs/screenshots.png)
 
+![The desktop: radar at the top left, 48 hours below it, and the current weather and eight days on the right](docs/desktop.png)
+
 - **Real radar** you can play back, with wind, temperature and nearby cities on top
 - **Every National Weather Service alert** on its own page, with what to do and the official text
 - **Chart, hourly and 8 days**, in the time zone of the place
+- **Fits the screen:** a draggable sheet on a phone, everything at once on a desktop
 - **No signal?** The last weather still opens (needs https, see below)
 - No accounts and no keys
 
@@ -17,6 +20,8 @@ You need Home Assistant 2026.11 or newer.
 1. **Settings > Marketplace > Add from link**, and paste `matthewbunn/weather-pro`. Install it, then restart Home Assistant.
 2. **Settings > Devices & services > Add integration > Weather Pro.** Check the place and save.
 3. **Weather Pro** is in the menu now.
+
+On a computer, open Weather Pro from the same menu, or open your Home Assistant address with `/weather-pro-app/` at the end for the whole window.
 
 ### Its own icon on an iPhone
 

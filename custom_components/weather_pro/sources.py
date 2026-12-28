@@ -30,9 +30,11 @@ DAILY = (
     "weather_code,temperature_2m_max,temperature_2m_min,"
     "precipitation_probability_max,precipitation_sum,sunrise,sunset"
 )
-GRID_SIZE = 7
-GRID_LAT = 1.6
-GRID_LON = 2.0
+GRID_ROWS = 9
+GRID_COLS = 11
+# Degrees each way: enough for the map on a wide desktop screen.
+GRID_LAT = 2.6
+GRID_LON = 4.5
 
 SEVERITY = {"Extreme": 0, "Severe": 1, "Moderate": 2, "Minor": 3}
 
@@ -166,11 +168,13 @@ async def grid(
     """Read wind and temperature around the place, for the map's layers."""
     lat, lon = round(lat, 1), round(lon, 1)
     south, west = lat - GRID_LAT, lon - GRID_LON
-    last = GRID_SIZE - 1
     points = [
-        (south + 2 * GRID_LAT * row / last, west + 2 * GRID_LON * col / last)
-        for row in range(GRID_SIZE)
-        for col in range(GRID_SIZE)
+        (
+            south + 2 * GRID_LAT * row / (GRID_ROWS - 1),
+            west + 2 * GRID_LON * col / (GRID_COLS - 1),
+        )
+        for row in range(GRID_ROWS)
+        for col in range(GRID_COLS)
     ]
     near = nearby(cities, lat, lon)
     everywhere = points + [(c[1], c[2]) for c in near]
@@ -186,7 +190,8 @@ async def grid(
     )
     now = [place["current"] for place in raw]
     return {
-        "size": GRID_SIZE,
+        "rows": GRID_ROWS,
+        "cols": GRID_COLS,
         "south": south,
         "north": lat + GRID_LAT,
         "west": west,
@@ -202,15 +207,22 @@ async def grid(
     }
 
 
-def nearby(cities: list[list], lat: float, lon: float, limit: int = 20) -> list[list]:
-    """Pick the biggest cities around, none on top of another."""
+def nearby(cities: list[list], lat: float, lon: float) -> list[list]:
+    """Pick the biggest cities: a dozen close by, then a dozen farther out."""
     picked: list[list] = []
-    for city in cities:  # Biggest first.
-        if abs(city[1] - lat) > GRID_LAT or abs(city[2] - lon) > GRID_LON:
-            continue
-        if any(abs(city[1] - p[1]) < 0.1 and abs(city[2] - p[2]) < 0.2 for p in picked):
-            continue
-        picked.append(city)
-        if len(picked) == limit:
-            break
+    for reach_lat, reach_lon, apart, limit in (
+        (1.0, 1.2, 0.12, 12),
+        (GRID_LAT, GRID_LON, 0.4, 24),
+    ):
+        for city in cities:  # Biggest first.
+            if len(picked) >= limit:
+                break
+            if abs(city[1] - lat) > reach_lat or abs(city[2] - lon) > reach_lon:
+                continue
+            if any(
+                abs(city[1] - p[1]) < apart and abs(city[2] - p[2]) < 2 * apart
+                for p in picked
+            ):
+                continue
+            picked.append(city)
     return picked
