@@ -1,0 +1,299 @@
+// The map: real radar, and wind, temperature and cities drawn over it.
+const RADAR = 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913';
+const SATELLITE = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const LOOP = [50, 40, 30, 20, 10, 0]; // minutes ago
+const RADAR_OPACITY = 0.75;
+const FRAME_MS = 700;
+const LAST_FRAME_MS = 1800;
+const LOAD_LIMIT_MS = 20000;
+const HOUR_KMH = 1.609;
+
+// Degrees Celsius to red, green, blue.
+const HEAT = [[-15, 59, 130, 246], [-5, 96, 165, 250], [5, 34, 211, 238], [12, 74, 222, 128], [20, 250, 204, 21], [28, 249, 115, 22], [38, 239, 68, 68]];
+
+let leaflet;
+/** Leaflet puts itself on `window`, so it is a plain script and not a module. */
+function loadLeaflet() {
+  if (window.L?.map) return Promise.resolve();
+  leaflet ??= new Promise((done, fail) => {
+    const script = document.createElement('script');
+    script.src = new URL('leaflet.js', import.meta.url).href;
+    script.onload = done;
+    script.onerror = () => { leaflet = null; script.remove(); fail(new Error('leaflet')); };
+    document.head.append(script);
+  });
+  return leaflet;
+}
+
+function heat(celsius) {
+  if (celsius <= HEAT[0][0]) return HEAT[0].slice(1);
+  for (let i = 1; i < HEAT.length; i++) {
+    if (celsius > HEAT[i][0]) continue;
+    const [a, b] = [HEAT[i - 1], HEAT[i]];
+    const k = (celsius - a[0]) / (b[0] - a[0]);
+    return [1, 2, 3].map((c) => Math.round(a[c] + k * (b[c] - a[c])));
+  }
+  return HEAT.at(-1).slice(1);
+}
+
+export class WeatherMap {
+  layers = { radar: true, wind: false, temp: false, cities: false };
+  playing = false;
+  #box; #map; #onChange; #getGrid; #place; #metric;
+  #frames = new Map(); #grid = null; #gridAt = 0; #gridAsk = null;
+  #temp; #wind; #particles = []; #frameAsk = 0; #timer = 0; #cities; #loading = false;
+
+  constructor(box, { place, metric, getGrid, onChange }) {
+    this.#box = box;
+    this.#place = place;
+    this.#metric = metric;
+    this.#getGrid = getGrid;
+    this.#onChange = onChange;
+  }
+
+  async start() {
+    await loadLeaflet();
+    const { L } = window;
+    this.#map = L.map(this.#box, { zoomControl: false, attributionControl: false, minZoom: 4, maxZoom: 13 })
+      .setView([this.#place.lat, this.#place.lon], 8);
+    L.tileLayer(SATELLITE, { maxZoom: 13, className: 'satellite' }).addTo(this.#map);
+    L.marker([this.#place.lat, this.#place.lon], {
+      icon: L.divIcon({ className: 'home', iconSize: [14, 14] }), interactive: false, keyboard: false,
+    }).addTo(this.#map);
+    this.#cities = L.layerGroup().addTo(this.#map);
+    this.#map.createPane('drawn').style.zIndex = 450; // over the radar, under the names
+    this.#temp = this.#canvas('temp');
+    this.#wind = this.#canvas('wind');
+    this.#map.on('move zoom resize', () => this.#drawTemp());
+    this.#map.on('zoomend', () => this.#drawCities());
+    this.#map.on('movestart zoomstart', () => { this.#particles = []; });
+    this.#showFrame(0);
+  }
+
+  stop() {
+    this.pause();
+    cancelAnimationFrame(this.#frameAsk);
+    this.#map?.remove();
+    this.#map = null;
+  }
+
+  resize() { this.#map?.invalidateSize({ animate: false }); }
+  zoom(step) { this.#map?.setZoom(this.#map.getZoom() + step); }
+  home() { this.#map?.setView([this.#place.lat, this.#place.lon], 8); }
+
+  /** Newest radar and layers, while somebody looks. */
+  refresh() {
+    if (!this.#map || this.playing || this.#loading) return;
+    this.#dropFrames();
+    if (this.layers.radar) this.#showFrame(0);
+    if (this.layers.wind || this.layers.temp || this.layers.cities) this.#needGrid();
+  }
+
+  toggle(name) {
+    if (!this.#map) return;
+    this.layers[name] = !this.layers[name];
+    const on = this.layers[name];
+    if (name === 'radar') {
+      if (on) this.#showFrame(0);
+      else { this.pause(); this.#dropFrames(); }
+    } else if (on) this.#needGrid();
+    this.#drawAll();
+    this.#onChange();
+  }
+
+  #canvas(name) {
+    const canvas = document.createElement('canvas');
+    canvas.className = `layer ${name}`;
+    this.#map.getPane('drawn').append(canvas);
+    return canvas;
+  }
+
+  // Radar
+
+  #frame(ago) {
+    let frame = this.#frames.get(ago);
+    if (!frame) {
+      const name = ago ? `${RADAR}-m${String(ago).padStart(2, '0')}m` : RADAR;
+      // The pictures change every five minutes under the same name.
+      const mark = Math.floor(Date.now() / 300000);
+      frame = window.L.tileLayer(`${name}/{z}/{x}/{y}.png?t=${mark}`, { opacity: 0, maxZoom: 13, maxNativeZoom: 10, className: 'radar' });
+      frame.ready = new Promise((done) => { frame.once('load', done); });
+      frame.addTo(this.#map);
+      this.#frames.set(ago, frame);
+    }
+    return frame;
+  }
+
+  #dropFrames() {
+    for (const frame of this.#frames.values()) frame.remove();
+    this.#frames.clear();
+  }
+
+  #showFrame(ago) {
+    this.#frame(ago);
+    for (const [key, frame] of this.#frames) frame.setOpacity(key === ago ? RADAR_OPACITY : 0);
+    this.ago = ago;
+    this.#onChange();
+  }
+
+  get radarLabel() {
+    if (!this.layers.radar) return '';
+    if (this.#loading) return 'Loading…';
+    return this.ago ? `${this.ago} min ago` : 'Radar now';
+  }
+
+  async play() {
+    if (!this.#map || this.playing || this.#loading) return;
+    if (!this.layers.radar) this.toggle('radar');
+    this.#loading = true;
+    this.#onChange();
+    // A slow old picture must not hold up the loop.
+    const limit = new Promise((done) => { setTimeout(done, LOAD_LIMIT_MS); });
+    await Promise.race([Promise.all(LOOP.map((ago) => this.#frame(ago).ready)), limit]);
+    if (!this.#loading) return;
+    this.#loading = false;
+    if (!this.#map) return;
+    this.playing = true;
+    let i = 0;
+    const next = () => {
+      if (!document.hidden) { this.#showFrame(LOOP[i]); i = (i + 1) % LOOP.length; }
+      this.#timer = setTimeout(next, i === 0 ? LAST_FRAME_MS : FRAME_MS);
+    };
+    next();
+  }
+
+  pause() {
+    clearTimeout(this.#timer);
+    this.playing = false;
+    this.#loading = false;
+    if (this.#map && this.layers.radar) this.#showFrame(0);
+  }
+
+  // Wind, temperature and cities
+
+  async #needGrid() {
+    if (this.#grid && Date.now() - this.#gridAt < 1800000) return;
+    this.#gridAsk ??= this.#getGrid().then((grid) => {
+      this.#grid = grid;
+      this.#gridAt = Date.now();
+    }).catch(() => {}).finally(() => { this.#gridAsk = null; });
+    await this.#gridAsk;
+    if (this.#map) { this.#drawAll(); this.#onChange(); }
+  }
+
+  get missing() { return !this.#grid && !this.#gridAsk && (this.layers.wind || this.layers.temp || this.layers.cities); }
+
+  /** Temperature, and wind as east and north parts, between the known points. */
+  #at(lat, lon) {
+    const g = this.#grid;
+    const x = (lon - g.west) / (g.east - g.west) * (g.size - 1);
+    const y = (lat - g.south) / (g.north - g.south) * (g.size - 1);
+    if (x < 0 || y < 0 || x > g.size - 1 || y > g.size - 1) return null;
+    const [x0, y0] = [Math.min(Math.floor(x), g.size - 2), Math.min(Math.floor(y), g.size - 2)];
+    const out = { temp: 0, east: 0, north: 0 };
+    for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      const share = (dx ? x - x0 : 1 - x + x0) * (dy ? y - y0 : 1 - y + y0);
+      const [temp, speed, from] = g.points[(y0 + dy) * g.size + x0 + dx];
+      const angle = from * Math.PI / 180;
+      out.temp += share * temp;
+      out.east -= share * speed * Math.sin(angle);
+      out.north -= share * speed * Math.cos(angle);
+    }
+    return out;
+  }
+
+  #fit(canvas) {
+    const { x, y } = this.#map.getSize();
+    const scale = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== Math.round(x * scale) || canvas.height !== Math.round(y * scale)) {
+      canvas.width = Math.round(x * scale);
+      canvas.height = Math.round(y * scale);
+    }
+    canvas.style.width = `${x}px`;
+    canvas.style.height = `${y}px`;
+    // The pane moves with the map, so put the drawing back over the window.
+    window.L.DomUtil.setPosition(canvas, this.#map.containerPointToLayerPoint([0, 0]));
+    const pen = canvas.getContext('2d');
+    pen.setTransform(scale, 0, 0, scale, 0, 0);
+    pen.clearRect(0, 0, x, y);
+    return { pen, w: x, h: y };
+  }
+
+  #drawAll() {
+    this.#drawTemp();
+    this.#drawCities();
+    cancelAnimationFrame(this.#frameAsk);
+    this.#fit(this.#wind);
+    if (this.layers.wind && this.#grid) this.#blow();
+  }
+
+  #drawTemp() {
+    if (!this.#map) return;
+    const { pen, w, h } = this.#fit(this.#temp);
+    if (!this.layers.temp || !this.#grid || !w || !h) return;
+    const n = 24;
+    const small = document.createElement('canvas');
+    small.width = small.height = n;
+    const dots = small.getContext('2d');
+    const image = dots.createImageData(n, n);
+    for (let i = 0; i < n * n; i++) {
+      const spot = this.#map.containerPointToLatLng([(i % n + 0.5) / n * w, (Math.floor(i / n) + 0.5) / n * h]);
+      const here = this.#at(spot.lat, spot.lng);
+      if (here) image.data.set([...heat(this.#metric ? here.temp : (here.temp - 32) / 1.8), 115], i * 4);
+    }
+    dots.putImageData(image, 0, 0);
+    pen.imageSmoothingEnabled = true;
+    pen.drawImage(small, 0, 0, w, h);
+  }
+
+  #drawCities() {
+    this.#cities.clearLayers();
+    if (!this.layers.cities || !this.#grid) return;
+    const taken = [];
+    for (const city of this.#grid.cities) { // the biggest first
+      const spot = this.#map.project([city.lat, city.lon]);
+      if (taken.some((t) => Math.abs(t.x - spot.x) < 115 && Math.abs(t.y - spot.y) < 28)) continue;
+      taken.push(spot);
+      const label = document.createElement('span');
+      label.textContent = `${city.name} ${Math.round(city.temp)}°`;
+      window.L.marker([city.lat, city.lon], {
+        icon: window.L.divIcon({ className: 'city', html: label, iconSize: [0, 0] }), interactive: false, keyboard: false,
+      }).addTo(this.#cities);
+    }
+  }
+
+  #blow() {
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const step = () => {
+      if (!this.#map || !this.layers.wind) return;
+      const { pen, w, h } = this.#fit(this.#wind);
+      const count = Math.min(500, Math.round(w * h / 900));
+      while (this.#particles.length < count) {
+        this.#particles.push({ x: Math.random() * w, y: Math.random() * h, life: 20 + Math.random() * 60 });
+      }
+      pen.lineCap = 'round';
+      pen.lineWidth = 1.7;
+      for (const p of this.#particles) {
+        const spot = this.#map.containerPointToLatLng([p.x, p.y]);
+        const here = this.#at(spot.lat, spot.lng);
+        if (!here || p.life-- < 0 || p.x < 0 || p.y < 0 || p.x > w || p.y > h) {
+          Object.assign(p, { x: Math.random() * w, y: Math.random() * h, life: 20 + Math.random() * 60 });
+          continue;
+        }
+        const unit = this.#metric ? 1 : HOUR_KMH; // the same speed on screen in either unit
+        const [dx, dy] = [here.east * unit * 0.045, -here.north * unit * 0.045];
+        const speed = Math.hypot(here.east, here.north) * unit;
+        pen.strokeStyle = speed > 60 ? 'rgba(248,113,113,.9)' : speed > 35 ? 'rgba(253,186,116,.85)' : 'rgba(186,230,253,.8)';
+        pen.beginPath();
+        pen.moveTo(p.x - dx * 8, p.y - dy * 8);
+        pen.lineTo(p.x, p.y);
+        pen.stroke();
+        p.x += dx;
+        p.y += dy;
+      }
+      if (!calm) this.#frameAsk = requestAnimationFrame(step);
+    };
+    this.#particles = [];
+    step();
+  }
+}

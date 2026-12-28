@@ -1,0 +1,101 @@
+"""The addresses of the app.
+
+The app's own files are open to anybody who can reach Home Assistant, like its
+sign-in page: they hold nothing private. The weather names the home, so that
+needs a sign-in.
+"""
+
+import hashlib
+from pathlib import Path
+
+from aiohttp import web
+
+from homeassistant.components.http import KEY_HASS, HomeAssistantView
+from homeassistant.core import HomeAssistant
+
+from .const import APP_PATH, DOMAIN
+from .coordinator import WeatherProCoordinator
+
+TYPES = {
+    ".html": "text/html",
+    ".js": "text/javascript",
+    ".css": "text/css",
+    ".png": "image/png",
+    ".webmanifest": "application/manifest+json",
+}
+
+
+def load_app_files(version: str) -> dict[str, tuple[bytes, str, str]]:
+    """Read the app into memory: name to content, type and fingerprint."""
+    files = {}
+    for path in (Path(__file__).parent / "frontend").iterdir():
+        if path.suffix not in TYPES:
+            continue
+        body = path.read_bytes()
+        if path.name == "sw.js":
+            body = body.replace(b"__VERSION__", version.encode())
+        mark = hashlib.sha256(body).hexdigest()[:16]
+        files[path.name] = (body, TYPES[path.suffix], mark)
+    return files
+
+
+class AppView(HomeAssistantView):
+    """Hands out the app's files."""
+
+    url = APP_PATH + "/{name:.*}"
+    extra_urls = [APP_PATH]
+    name = "weather_pro:app"
+    requires_auth = False
+
+    def __init__(self, files: dict[str, tuple[bytes, str, str]]) -> None:
+        """Keep the files."""
+        self._files = files
+
+    async def get(self, request: web.Request, name: str | None = None) -> web.Response:
+        """Return one file, or nothing when the browser has it already."""
+        if name is None:
+            raise web.HTTPFound(APP_PATH + "/")
+        found = self._files.get(name or "index.html")
+        if found is None:
+            raise web.HTTPNotFound
+        body, content_type, mark = found
+        # no-cache means "ask first", so an update shows at once.
+        headers = {"Cache-Control": "no-cache", "ETag": f'"{mark}"'}
+        if any(tag.value == mark for tag in request.if_none_match or ()):
+            return web.Response(status=304, headers=headers)
+        charset = None if content_type == "image/png" else "utf-8"
+        return web.Response(
+            body=body, content_type=content_type, charset=charset, headers=headers
+        )
+
+
+def _coordinator(hass: HomeAssistant) -> WeatherProCoordinator:
+    entry = next(iter(hass.config_entries.async_loaded_entries(DOMAIN)), None)
+    if entry is None:
+        raise web.HTTPServiceUnavailable
+    return entry.runtime_data
+
+
+class DataView(HomeAssistantView):
+    """The weather and the alerts."""
+
+    url = "/api/weather_pro/data"
+    name = "api:weather_pro:data"
+
+    async def get(self, request: web.Request) -> web.Response:
+        """Return the newest that is known."""
+        return self.json(_coordinator(request.app[KEY_HASS]).data)
+
+
+class GridView(HomeAssistantView):
+    """Wind, temperature and cities for the map."""
+
+    url = "/api/weather_pro/grid"
+    name = "api:weather_pro:grid"
+
+    async def get(self, request: web.Request) -> web.Response:
+        """Return the layers, or say that there are none now."""
+        grid = await _coordinator(request.app[KEY_HASS]).async_grid()
+        if grid is None:
+            return self.json_message("The map's weather is not available now", 503)
+        return self.json(grid)

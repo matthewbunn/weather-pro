@@ -1,0 +1,18 @@
+{
+  "config": {
+    "abort": {
+      "reconfigure_successful": "Saved.",
+      "single_instance_allowed": "Weather Pro is already set up."
+    },
+    "step": {
+      "user": {
+        "title": "Where should the weather be for?",
+        "data": { "name": "Name shown in the app", "location": "Location" }
+      },
+      "reconfigure": {
+        "title": "Change the place",
+        "data": { "name": "Name shown in the app", "location": "Location" }
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "domain": "weather_pro",
+  "name": "Weather Pro",
+  "codeowners": ["@matthewbunn"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "panel_custom"],
+  "documentation": "https://github.com/matthewbunn/weather-pro",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/matthewbunn/weather-pro/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}
