@@ -10,6 +10,7 @@
 - **Snow and ice in inches**, day by day, from the National Weather Service
 - **The next two hours of rain** as a chart, and the day in one line
 - **Windows open and rain coming?** It says so
+- **Can I take the motorcycle?** Advice for each of your vehicles, also when the rain is over but the road is still wet
 - **Every National Weather Service alert** on its own page, with what to do and the official text
 - **Chart, hourly and 8 days**, in the time zone of the place. Tap a day to open it
 - **Fits the screen:** a draggable sheet on a phone, everything at once on a desktop
@@ -60,6 +61,14 @@ Weather Pro watches your window and garage sensors, and shows a warning when one
 
 For a notification, use the event `weather_pro_open_in_rain`. It carries `names`, `entities`, `wet_in` (minutes) and `url`.
 
+## Driving advice
+
+Tap **What do you drive?** in the app and add your vehicles: a car, a 4x4, a van or a motorcycle. Everybody with a Home Assistant account adds their own, and sees only those. Vehicles are kept on your Home Assistant and sent nowhere.
+
+Each vehicle gets a verdict, the reason, and a bar for each hour. A 4x4 also gets the mode to drive in. The app works out how wet the road is from the last day of rain, and how fast sun, wind and traffic dry it. Ice, frost, snow, gusts, fog, lightning, cold and official alerts count too.
+
+**It is worked out, not measured.** It can't see a puddle, a shaded bridge or salt on the road. Look before you go. The 4x4 modes are general advice, based on Toyota's 4Runner manuals. Your own manual comes first.
+
 ## Good to know
 
 - **Do not rely on this alone in dangerous weather.** Keep the emergency alerts of your phone on.
@@ -72,6 +81,8 @@ For a notification, use the event `weather_pro_open_in_rain`. It carries `names`
 ## Where it comes from
 
 Forecast and air quality: [Open-Meteo](https://open-meteo.com) (CC BY 4.0, free for non-commercial use). Alerts: [National Weather Service](https://www.weather.gov). Radar: NEXRAD by the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu), which also draws the forecast radar from NOAA's HRRR model. Snow and ice: National Weather Service. Satellite picture: Esri, Maxar, Earthstar Geographics. City names: [GeoNames](https://www.geonames.org) (CC BY 4.0). Map: [Leaflet](https://leafletjs.com) (BSD-2-Clause). Icons: [Material Design Icons](https://pictogrammers.com) (Apache 2.0).
+
+Road drying: after [RoadSurf](https://gmd.copernicus.org/articles/17/4837/2024/) by the Finnish Meteorological Institute.
 
 ## Tests
 

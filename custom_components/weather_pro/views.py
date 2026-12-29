@@ -7,15 +7,19 @@ needs a sign-in.
 
 import hashlib
 from pathlib import Path
+import time
 
 from aiohttp import web
+import voluptuous as vol
 
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.core import HomeAssistant
 
+from . import driving
 from .const import APP_PATH, DOMAIN
 from .coordinator import WeatherProCoordinator
 from .sources import Box
+from .vehicles import GARAGE, VEHICLE, vehicles_for
 
 TYPES = {
     ".html": "text/html",
@@ -85,11 +89,52 @@ class DataView(HomeAssistantView):
 
     async def get(self, request: web.Request) -> web.Response:
         """Return the newest that is known."""
-        coordinator = _coordinator(request.app[KEY_HASS])
+        hass = request.app[KEY_HASS]
+        coordinator = _coordinator(hass)
         # A window may have been closed since the last refresh.
         found = coordinator.house()
         house = found and {**found, "open": list(found["open"].values())}
-        return self.json({**coordinator.data, "house": house})
+        data = coordinator.data
+        vehicles = vehicles_for(hass, coordinator.config_entry, request["hass_user"].id)
+        advice = driving.report(
+            data, data["alerts"], vehicles, data["metric"], time.time()
+        )
+        # The app has no use for the hours that are over.
+        shown = {name: value for name, value in data.items() if name != "past"}
+        return self.json({**shown, "house": house, "driving": advice})
+
+
+class VehiclesView(HomeAssistantView):
+    """Lets everybody keep their own vehicles, also without being an administrator."""
+
+    url = "/api/weather_pro/vehicles"
+    extra_urls = ["/api/weather_pro/vehicles/{vehicle_id}"]
+    name = "api:weather_pro:vehicles"
+
+    async def post(
+        self, request: web.Request, vehicle_id: str | None = None
+    ) -> web.Response:
+        """Add a vehicle, or change one of your own."""
+        try:
+            vehicle = VEHICLE(await request.json())
+        except (ValueError, vol.Invalid):
+            raise web.HTTPBadRequest from None
+        garage = request.app[KEY_HASS].data[GARAGE]
+        user = request["hass_user"].id
+        if not await garage.async_put(user, vehicle, vehicle_id):
+            return self.json_message("Too many vehicles, or this one is gone", 409)
+        return self.json({"vehicles": garage.of(user)})
+
+    async def delete(
+        self, request: web.Request, vehicle_id: str | None = None
+    ) -> web.Response:
+        """Remove one of your own vehicles."""
+        if vehicle_id is None:
+            raise web.HTTPBadRequest
+        garage = request.app[KEY_HASS].data[GARAGE]
+        user = request["hass_user"].id
+        await garage.async_drop(user, vehicle_id)
+        return self.json({"vehicles": garage.of(user)})
 
 
 class GridView(HomeAssistantView):

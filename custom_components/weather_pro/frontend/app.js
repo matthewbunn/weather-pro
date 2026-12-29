@@ -1,5 +1,5 @@
 // Weather Pro: a map with a sheet of weather over it. Used in Home Assistant's menu and on the home screen.
-// Whoever shows it sets `get`, a function that reads /api/<path>, and may set `alert`, an alert's id.
+// Whoever shows it sets `get`, a function (path, method, body) for /api/<path>, and may set `alert`, an alert's id.
 import { icon } from './icons.js';
 import { WeatherMap } from './map.js';
 import {
@@ -17,6 +17,18 @@ const LEGENDS = {
   temp: ['5°', '100°', '#3b82f6,#60a5fa,#22d3ee,#4ade80,#facc15,#f97316,#ef4444'],
   wind: ['Calm', 'Strong', '#bae6fd,#fdba74,#f87171'],
 };
+
+// What people can drive: icon, name, and how to tell.
+const KINDS = {
+  car: ['car', 'Front- or rear-wheel drive', 'Most cars. Not sure? Pick this one'],
+  awd: ['car', 'All-wheel drive', 'It sends power to all four wheels by itself'],
+  '4x4_part': ['truck', '4x4 you switch on', '2WD and 4WD, without a center lock'],
+  '4x4_center': ['truck', '4x4 with a center lock', 'You can lock and unlock the center differential'],
+  tall: ['van', 'Van, camper or trailer', 'Tall or towing, so wind counts more'],
+  motorcycle: ['motorbike', 'Motorcycle or scooter', 'Wet roads, cold and wind count much more'],
+};
+const ride = (kind) => icon((KINDS[kind] ?? KINDS.car)[0]);
+const LEVELS = ['good', 'care', 'no'];
 
 const HINT = matchMedia('(hover: hover)').matches ? 'Point at the chart to read it' : 'Touch the chart to read it';
 const tile = (name, value, more = '') => `<div class="tile"><small>${name}</small><b>${value} <small>${more}</small></b></div>`;
@@ -101,6 +113,51 @@ button:focus-visible, a:focus-visible { outline: 2px solid #67e8f9; outline-offs
 .fall span { display: flex; align-items: flex-end; height: 40px; margin: 4px 0; }
 .fall i { width: 100%; max-width: 34px; margin: 0 auto; min-height: 1px; border-radius: 4px 4px 0 0; background: linear-gradient(#f0f9ff, #7dd3fc); }
 .icy { margin: 8px 0 0; font-size: 13px; color: #fcd34d; }
+.drive { padding: 12px 12px 4px; }
+.drive header { align-items: center; justify-content: flex-start; }
+.drive header .icon { width: 18px; height: 18px; }
+.good { --tone: #4ade80; } .care { --tone: #fbbf24; } .no { --tone: #f87171; }
+.ride { display: grid; grid-template-columns: 28px 1fr 18px; gap: 2px 12px; align-items: center; width: 100%; padding: 12px 0; text-align: left; }
+.ride + .ride { border-top: 1px solid rgba(255, 255, 255, .1); }
+.ride > .icon:first-child { width: 28px; height: 28px; color: var(--tone); }
+.ride > .icon:last-child { width: 18px; height: 18px; opacity: .6; }
+.ride small { display: block; font-size: 13px; color: var(--muted); }
+.ride b { display: block; font-size: 17px; color: var(--tone); }
+.ride span span { font-size: 13px; color: #cdd7e4; }
+.ride .outlook { grid-column: 1 / -1; margin-top: 8px; }
+.outlook { display: flex; align-items: flex-end; gap: 2px; height: 22px; }
+.outlook i { flex: 1; border-radius: 2px; background: var(--tone); }
+.outlook .good { height: 100%; } .outlook .care { height: 60%; } .outlook .no { height: 25%; }
+.outlook.big { height: 44px; margin-top: 10px; }
+.times { display: flex; margin-top: 5px; font-size: 12px; color: var(--muted); }
+.times span { flex: 1; white-space: nowrap; }
+.gear { display: inline-block; padding: 6px 12px; border-radius: 10px; background: rgba(255, 255, 255, .14); font-size: 20px; font-weight: 700; }
+.gear small { font-size: 14px; font-weight: 500; }
+.drive header .add { margin: -10px -6px -10px auto; height: 44px; padding: 0 6px; display: flex; align-items: center; gap: 4px; color: #67e8f9; font-size: 13px; font-weight: 700; }
+.first { display: grid; grid-template-columns: 28px 1fr 18px; gap: 12px; align-items: center; width: 100%; min-height: 56px; text-align: left; }
+.first > .icon:first-child { width: 28px; height: 28px; color: #67e8f9; }
+.first b { display: block; font-size: 17px; }
+.first span span { font-size: 13px; color: #cdd7e4; }
+form h1 { margin: 6px 0 0; font-size: 26px; }
+form input[type=text] { width: 100%; height: 50px; margin-top: 6px; padding: 0 14px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .25); background: rgba(255, 255, 255, .06); color: #fff; font: inherit; font-size: 17px; }
+.kinds { display: grid; gap: 8px; margin-top: 8px; }
+.kinds label { display: grid; grid-template-columns: 28px 1fr; gap: 14px; align-items: center; min-height: 60px; padding: 8px 14px; border-radius: 14px; border: 2px solid rgba(255, 255, 255, .12); background: rgba(255, 255, 255, .04); cursor: pointer; }
+.kinds label:has(:checked) { border-color: #67e8f9; background: rgba(103, 232, 249, .12); }
+.kinds label:has(:focus-visible) { outline: 2px solid #67e8f9; outline-offset: 2px; }
+.kinds input { position: absolute; opacity: 0; pointer-events: none; }
+.kinds .icon { width: 28px; height: 28px; }
+.kinds b { display: block; font-size: 16px; }
+.kinds span span { font-size: 13px; color: var(--muted); }
+form .official { width: 100%; font-size: 16px; }
+form .official:disabled { opacity: .5; }
+.plain { width: 100%; min-height: 48px; margin-top: 10px; font-weight: 600; color: #fca5a5; }
+.change { width: 100%; min-height: 48px; margin-top: 18px; border-radius: 24px; border: 1px solid rgba(255, 255, 255, .25); font-weight: 600; }
+.wrong { color: #fca5a5; }
+.whys { display: grid; gap: 10px; margin-top: 8px; }
+.whys div { padding: 10px 14px; border-radius: 12px; border-left: 4px solid var(--tone); background: rgba(255, 255, 255, .06); font-size: 15px; line-height: 1.4; color: #cdd7e4; }
+.whys b { display: block; font-size: 17px; color: #fff; }
+.key-row { display: flex; gap: 16px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+.key-row span::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; background: var(--tone); }
 .strip { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 12px calc(-1 * var(--side)) 0; padding: 0 var(--side); }
 .strip::-webkit-scrollbar { display: none; }
 .tile { flex: none; min-width: 96px; padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, .06); }
@@ -196,7 +253,7 @@ h2 { margin: 0; }
 
 class WeatherProApp extends HTMLElement {
   #root; #get = null; #data = null; #failed = false; #map = null; #timer = 0; #tab = 'chart'; #part = ''; #wide = false; #tall = false;
-  #alert = null; #day = null; #snap = 1; #dragging = false; #size; #asking = null; #soon = 0;
+  #alert = null; #day = null; #ride = null; #form = null; #snap = 1; #dragging = false; #size; #asking = null; #soon = 0;
 
   constructor() {
     super();
@@ -217,7 +274,7 @@ class WeatherProApp extends HTMLElement {
           <div class="keys"><span class="legend"></span><span class="credit">NEXRAD/IEM · Esri · Open-Meteo</span></div></div>
       </div>
       <div class="sheet"><button type="button" class="handle" aria-label="Resize the map"></button>
-        <div class="scroll"><div class="head"></div><div class="alerts"></div><div class="housebox"></div><div class="rainbox"></div><div class="snowbox"></div><div class="strip tiles"></div>
+        <div class="scroll"><div class="head"></div><div class="alerts"></div><div class="housebox"></div><div class="rainbox"></div><div class="snowbox"></div><div class="drivebox"></div><div class="strip tiles"></div>
           <div class="tabs" role="tablist">${[['chart', 'Chart'], ['hours', 'Hourly'], ['days', '8 days']].map(([id, name]) =>
             `<button type="button" role="tab" data-tab="${id}">${name}</button>`).join('')}</div>
           <div class="dock"><div class="chartbox"></div><div class="hoursbox"></div></div><div class="daysbox"></div><div class="foot"></div></div></div>
@@ -231,6 +288,7 @@ class WeatherProApp extends HTMLElement {
       event.preventDefault();
       strip.scrollLeft += event.deltaY;
     }, { passive: false });
+    this.#root.addEventListener('submit', (event) => { event.preventDefault(); this.#save(event.target); });
     this.#bindHandle();
     this.#size = new ResizeObserver(() => this.#place());
   }
@@ -258,7 +316,7 @@ class WeatherProApp extends HTMLElement {
 
   #key = (event) => {
     if (event.key !== 'Escape') return;
-    if (this.#alert) { this.alert = null; this.#tell('alert-closed'); } else if (this.#day) this.#openDay(null);
+    if (this.#alert) { this.alert = null; this.#tell('alert-closed'); } else if (this.#day || this.#form || this.#ride) this.#back();
   };
 
   #wake = () => {
@@ -274,7 +332,7 @@ class WeatherProApp extends HTMLElement {
   set alert(id) {
     if (id === this.#alert) return;
     this.#alert = id;
-    this.#day = null;
+    this.#day = this.#ride = this.#form = null;
     this.#renderPage();
   }
 
@@ -334,6 +392,7 @@ class WeatherProApp extends HTMLElement {
     this.#put('.alerts', live.map((a) => `<button type="button" class="alert ${escape(a.severity)}" data-alert="${escape(a.id)}">${icon('alert')}
       <span><b>${escape(a.event)}</b><span>${escape(this.#when(a, now, clock))}</span></span>${icon('chevron-right')}</button>`).join(''));
     this.#renderExtras(now, clock, stale);
+    this.#renderDrive(stale);
     const speed = metric ? 'km/h' : 'mph';
     const sun = [today.sunrise, today.sunset, data.daily[data.daily.indexOf(today) + 1]?.sunrise].find((time) => time > now);
     this.#put('.tiles', [
@@ -380,6 +439,112 @@ class WeatherProApp extends HTMLElement {
     this.#put('.snowbox', `<div class="card"><header><span>Snow still to come</span><span>${total ? `${total} in all` : ''}</span></header>
       <div class="fall">${shown.map((f) => `<div><b>${snowWords(f.snow, metric) || '–'}</b><span><i style="height:${Math.round(f.snow / most * 100)}%"></i></span>${name(f)}</div>`).join('')}</div>
       ${ice.length ? `<p class="icy">Ice: ${ice.map((f) => `${name(f)} ${iceWords(f.ice, metric)}`).join(', ')}</p>` : ''}</div>`);
+  }
+
+  /** The bars say it twice, in color and in height, for who can't tell the colors apart. */
+  #outlook(hours, big = '') {
+    return `<div class="outlook ${big}" aria-hidden="true">${hours.map((h) => `<i class="${LEVELS[h.level]}"></i>`).join('')}</div>`;
+  }
+
+  #renderDrive(stale) {
+    const { driving } = this.#data;
+    // Old weather must not send anybody out.
+    if (!driving || stale || this.#failed) { this.#put('.drivebox', ''); return; }
+    if (!driving.vehicles.length) {
+      this.#put('.drivebox', `<div class="card"><button type="button" class="first" data-do="add">${icon('road')}<span><b>What do you drive?</b><span>Add a car, truck or motorcycle to see if the road suits it</span></span>${icon('chevron-right')}</button></div>`);
+      return;
+    }
+    this.#put('.drivebox', `<div class="card drive"><header>${icon('road')}<span>Road: ${escape(driving.road_words)}</span><button type="button" class="add" data-do="add" aria-label="Add a vehicle">${icon('plus')}Add</button></header>
+      ${driving.vehicles.map((v) => `<button type="button" class="ride ${LEVELS[v.level]}" data-ride="${escape(v.id)}">${ride(v.kind)}
+        <span><small>${escape(v.name)}${v.mode ? ` · ${escape(v.mode.name)}` : ''}</small><b>${escape(v.verdict)}</b><span>${escape(v.reasons[0] ? `${v.reasons[0].words}. ${v.change}` : v.change)}</span></span>
+        ${icon('chevron-right')}${this.#outlook(v.hours.slice(0, 24))}</button>`).join('')}</div>`);
+  }
+
+  #openRide(id) {
+    this.#ride = id;
+    this.#form = null;
+    this.#renderPage();
+    this.#$('.page').scrollTop = 0;
+  }
+
+  #back() {
+    if (this.#form) this.#form = null;
+    else this.#ride = this.#day = null;
+    this.#renderPage();
+  }
+
+  /** The questions for a new vehicle, or for the one with this id. */
+  #openForm(id = null) {
+    this.#form = { id };
+    this.#$('.page').shown = null; // start clean, also after the same form was used before
+    this.#renderPage();
+    this.#$('.page').scrollTop = 0;
+  }
+
+  #renderForm() {
+    const { id } = this.#form;
+    const known = this.#data.driving?.vehicles.find((v) => v.id === id);
+    this.#put('.page', `<button type="button" class="back" data-do="back">${icon('arrow-left')}Back</button>
+      <form><h1>${known ? 'Change it' : 'What do you drive?'}</h1>
+      <section><h2><label for="name">Name</label></h2><input type="text" id="name" name="name" maxlength="40" required autocomplete="off" placeholder="My car" value="${escape(known?.name)}"></section>
+      <section><h2>What is it?</h2><div class="kinds">${Object.entries(KINDS).map(([kind, [, name, more]]) => `<label><input type="radio" name="kind" value="${kind}" required${known?.kind === kind ? ' checked' : ''}>
+        ${ride(kind)}<span><b>${name}</b><span>${more}</span></span></label>`).join('')}</div></section>
+      <p class="wrong" role="alert"></p>
+      <button type="submit" class="official">Save</button>${known ? '<button type="button" class="plain" data-do="drop">Remove it</button>' : ''}</form>`);
+  }
+
+  async #save(form) {
+    const { id } = this.#form;
+    await this.#send(`weather_pro/vehicles${id ? `/${id}` : ''}`, 'POST', { name: form.elements.name.value.trim(), kind: form.elements.kind.value });
+  }
+
+  async #drop(button) {
+    // One tap must not lose it.
+    if (!button.sure) { button.sure = true; button.textContent = 'Tap again to remove it'; return; }
+    await this.#send(`weather_pro/vehicles/${this.#form.id}`, 'DELETE');
+  }
+
+  async #send(path, method, body) {
+    const save = this.#$('.page .official');
+    save.disabled = true;
+    try {
+      await this.#get(path, method, body);
+    } catch {
+      save.disabled = false;
+      this.#$('.page .wrong').textContent = 'That did not work. Check your connection and try again.';
+      return;
+    }
+    // An answer that was already on its way does not know about the change.
+    await this.#asking;
+    await this.#load();
+    if (method === 'DELETE') this.#ride = null;
+    this.#form = null;
+    this.#renderPage();
+  }
+
+  #renderRide() {
+    const { driving, tz } = this.#data;
+    const back = `<button type="button" class="back" data-do="back">${icon('arrow-left')}Weather</button>`;
+    const v = driving?.vehicles.find((one) => one.id === this.#ride);
+    const old = this.#failed || Date.now() / 1000 - this.#data.updated > STALE_SECONDS;
+    if (!v || old) {
+      this.#put('.page', `${back}<div class="empty">${v ? 'The weather is too old for advice.' : 'This vehicle is gone.'}</div>`);
+      return;
+    }
+    const clock = clocks(tz);
+    const day = (from, name) => {
+      const hours = v.hours.slice(from, from + 24);
+      if (hours.length < 24) return '';
+      return `<section><h2>${name}</h2>${this.#outlook(hours, 'big')}
+        <div class="times">${[0, 6, 12, 18].map((i) => `<span>${from + i ? clock.hour(hours[i].time) : 'Now'}</span>`).join('')}</div></section>`;
+    };
+    this.#put('.page', `${back}<div class="hero ${LEVELS[v.level]}">${ride(v.kind)}<h1>${escape(v.verdict)}</h1><p>${escape(v.name)}</p><p>${escape(v.change)}</p></div>
+      ${v.mode ? `<section><h2>Drive in</h2><p><span class="gear">${escape(v.mode.name)}${v.mode.extra ? ` <small>${escape(v.mode.extra)}</small>` : ''}</span></p><p>${escape(v.mode.tip)}</p></section>` : ''}
+      ${v.reasons.length ? `<section><h2>Why</h2><div class="whys">${v.reasons.map((r) => `<div class="${LEVELS[r.level]}"><b>${escape(r.words)}</b>${escape(r.tip)}</div>`).join('')}</div></section>` : ''}
+      ${day(0, 'Next 24 hours')}${day(24, 'The 24 hours after that')}
+      <div class="key-row"><span class="good">Good</span><span class="care">Care</span><span class="no">Don’t</span></div>
+      <section class="areas"><h2>Road now</h2><p>${escape(driving.road_words)}. Worked out from the weather, not measured. Look at the road before you go.${v.mode ? ' The names of the 4WD modes differ, so check your own manual.' : ''}</p></section>
+      <button type="button" class="change" data-do="change">Change this vehicle</button>`);
   }
 
   #liveAlerts() {
@@ -502,6 +667,7 @@ class WeatherProApp extends HTMLElement {
 
   #openDay(time) {
     this.#day = time;
+    this.#ride = this.#form = null;
     this.#renderPage();
     this.#$('.page').scrollTop = 0;
   }
@@ -543,8 +709,10 @@ class WeatherProApp extends HTMLElement {
 
   #renderPage() {
     const page = this.#$('.page');
-    page.hidden = !(this.#alert || this.#day) || !this.#data;
+    page.hidden = !(this.#alert || this.#day || this.#ride || this.#form) || !this.#data;
     if (page.hidden) return;
+    if (this.#form) { this.#renderForm(); return; }
+    if (this.#ride) { this.#renderRide(); return; }
     if (!this.#alert) { this.#renderDay(); return; }
     const now = Date.now() / 1000;
     const clock = clocks(this.#data.tz);
@@ -609,13 +777,17 @@ class WeatherProApp extends HTMLElement {
   #click(event) {
     const button = event.target.closest('button');
     if (!button) return;
-    const { do: act, layer, tab, part, alert, day } = button.dataset;
+    const { do: act, layer, tab, part, alert, day, ride: vehicle } = button.dataset;
     if (layer) this.#map?.toggle(layer);
     else if (tab) { this.#tab = tab; this.#render(); }
     else if (part) { this.#part = part; this.#render(); }
     else if (alert) { this.alert = alert; this.#$('.page').scrollTop = 0; this.#tell('alert-opened', alert); }
     else if (day) this.#openDay(Number(day));
-    else if (act === 'back' && this.#day) this.#openDay(null);
+    else if (vehicle) this.#openRide(vehicle);
+    else if (act === 'add') this.#openForm();
+    else if (act === 'change') this.#openForm(this.#ride);
+    else if (act === 'drop') this.#drop(button);
+    else if (act === 'back' && (this.#day || this.#ride || this.#form)) this.#back();
     else if (act === 'back') { this.alert = null; this.#tell('alert-closed'); }
     else if (act === 'reload') { this.#load(); this.#map?.refresh(); }
     else if (act === 'play') { if (this.#map?.playing) this.#map.pause(); else this.#map?.play(); this.#renderMapButtons(); }

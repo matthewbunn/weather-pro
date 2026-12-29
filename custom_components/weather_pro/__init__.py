@@ -8,7 +8,8 @@ from homeassistant.loader import async_get_integration
 
 from .const import APP_PATH, DOMAIN, PANEL_PATH
 from .coordinator import WeatherProConfigEntry, WeatherProCoordinator
-from .views import AppView, DataView, GridView, load_app_files
+from .vehicles import GARAGE, Garage
+from .views import AppView, DataView, GridView, VehiclesView, load_app_files
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -20,6 +21,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.http.register_view(AppView(files))
     hass.http.register_view(DataView())
     hass.http.register_view(GridView())
+    hass.http.register_view(VehiclesView())
+    hass.data[GARAGE] = Garage(hass)
+    await hass.data[GARAGE].async_load()
     return True
 
 
@@ -49,3 +53,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: WeatherProConfigEntry) -
 async def async_unload_entry(hass: HomeAssistant, entry: WeatherProConfigEntry) -> bool:
     """Nothing to unload beyond what the entry already cleans up."""
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: WeatherProConfigEntry) -> None:
+    """Forget the vehicles."""
+    await hass.data[GARAGE].async_forget()

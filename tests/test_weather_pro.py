@@ -15,6 +15,7 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from custom_components.weather_pro import sources as services
+from custom_components.weather_pro.vehicles import Garage, vehicles_for
 
 FORECAST = {"tz": "UTC", "current": {}, "minutely": [], "hourly": [], "daily": []}
 
@@ -170,6 +171,7 @@ async def test_amounts_belong_to_the_time_after_each_step():
         "hourly": {
             "time": [now - 7200, now, now + 3600], "precipitation_probability": [1, 2, 3],
             "precipitation": [1, 2, 3], "snowfall": [1, 2, 3], "weather_code": [7, 8, 9],
+            "et0_fao_evapotranspiration": [1, 2, 3],
         },
         "daily": {"time": [now - 86400, now]},
     }
@@ -179,6 +181,7 @@ async def test_amounts_belong_to_the_time_after_each_step():
     assert [(h["time"], h["precipitation_probability"], h["weather_code"]) for h in found["hourly"]] == [
         (now, 3, 8), (now + 3600, 3, 9),
     ]
+    assert [h["time"] for h in found["past"]] == [now - 7200]
     assert found["yesterday"]["time"] == now - 86400
     assert [day["time"] for day in found["daily"]] == [now]
 
@@ -215,3 +218,53 @@ async def test_the_map_is_read_where_it_is_looked_at(hass, sources, hass_client)
             assert (await look(50, 0, 51, 1))[0] == 503
     for wrong in ((5, 0, 1, 1), ("nan", 0, 1, 1), (0, 0, 1, 500)):
         assert (await look(*wrong))[0] == 400
+
+
+
+async def test_everybody_keeps_their_own_vehicles(
+    hass, sources, hass_client, hass_admin_user, hass_read_only_access_token
+):
+    """Added in the app, by anybody with an account, and seen by nobody else."""
+    data = hass.config_entries.async_entries("weather_pro")[0].runtime_data.data
+    now = time.time()
+    data["hourly"] = [{"time": now + i * 3600, "temperature_2m": 60} for i in range(5)]
+    data["past"] = []
+    mine = await hass_client()
+    theirs = await hass_client(hass_read_only_access_token)
+    url = "/api/weather_pro/vehicles"
+
+    async def shown(client):
+        got = await (await client.get("/api/weather_pro/data")).json()
+        assert "past" not in got
+        return [(v["name"], v["kind"]) for v in got["driving"]["vehicles"]]
+
+    assert await shown(mine) == []
+    assert (await mine.post(url, json={"name": " Van ", "kind": "tall"})).status == 200
+    assert (await theirs.post(url, json={"name": "Bike", "kind": "motorcycle"})).status == 200
+    assert await shown(mine) == [("Van", "tall")]
+    assert await shown(theirs) == [("Bike", "motorcycle")]
+
+    known = vehicles_for(hass, None, hass_admin_user.id)[0]["id"]
+    assert (await theirs.post(f"{url}/{known}", json={"name": "X", "kind": "car"})).status == 409
+    assert (await theirs.delete(f"{url}/{known}")).status == 200
+    assert await shown(mine) == [("Van", "tall")]
+    assert (await mine.post(f"{url}/{known}", json={"name": "Car", "kind": "awd"})).status == 200
+    assert await shown(mine) == [("Car", "awd")]
+
+    again = Garage(hass)  # after a restart
+    await again.async_load()
+    assert again.of(hass_admin_user.id) == [{"id": known, "name": "Car", "kind": "awd"}]
+    assert (await mine.delete(f"{url}/{known}")).status == 200
+    assert await shown(mine) == []
+
+
+async def test_wrong_vehicles_are_refused(hass, sources, hass_client, hass_client_no_auth):
+    """No name, an unknown kind, too many, or not signed in."""
+    client = await hass_client()
+    url = "/api/weather_pro/vehicles"
+    good = {"name": "Car", "kind": "car"}
+    for wrong in ({}, {**good, "name": "  "}, {**good, "kind": "boat"}, {**good, "name": "x" * 41}, [1]):
+        assert (await client.post(url, json=wrong)).status == 400
+    assert (await client.post(url, data="nonsense")).status == 400
+    assert [(await client.post(url, json=good)).status for _ in range(11)] == [200] * 10 + [409]
+    assert (await (await hass_client_no_auth()).post(url, json=good)).status == 401

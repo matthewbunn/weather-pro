@@ -36,12 +36,16 @@ async function refresh() {
   keep(await answer.json());
 }
 
-async function get(path) {
+async function get(path, method = 'GET', body) {
   if (!access || Date.now() > access.until) {
     refreshing ??= refresh().finally(() => { refreshing = null; });
     await refreshing;
   }
-  const answer = await fetch(`/api/${path}`, { headers: { authorization: `Bearer ${access.token}` } });
+  const answer = await fetch(`/api/${path}`, {
+    method,
+    headers: { authorization: `Bearer ${access.token}`, ...(body && { 'content-type': 'application/json' }) },
+    body: body && JSON.stringify(body),
+  });
   if (answer.status === 401) access = null;
   if (!answer.ok) throw new Error(`${path} ${answer.status}`);
   return answer.json();
