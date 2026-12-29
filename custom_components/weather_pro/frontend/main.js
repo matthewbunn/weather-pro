@@ -74,7 +74,7 @@ async function finishSignIn() {
   keep(tokens);
 }
 
-const alertInAddress = () => new URLSearchParams(location.hash.slice(1)).get('alert');
+const inAddress = (name) => new URLSearchParams(location.hash.slice(1)).get(name);
 
 gate.querySelector('button').addEventListener('click', signIn);
 await finishSignIn().catch(() => {});
@@ -84,7 +84,13 @@ app.addEventListener('alert-opened', (event) => {
   history.pushState(null, '', `${HOME}#${new URLSearchParams({ alert: event.detail })}`);
 });
 app.addEventListener('alert-closed', () => history.replaceState(null, '', HOME));
-const follow = () => { app.alert = alertInAddress(); };
+app.addEventListener('section-opened', (event) => {
+  history.replaceState(null, '', event.detail === 'driving' ? `${HOME}#section=driving` : HOME);
+});
+const follow = () => {
+  app.alert = inAddress('alert');
+  if (!inAddress('alert')) app.section = inAddress('section') === 'driving' ? 'driving' : 'weather';
+};
 window.addEventListener('popstate', follow);
 window.addEventListener('hashchange', follow);
 follow();

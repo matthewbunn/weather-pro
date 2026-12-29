@@ -363,7 +363,9 @@ class WeatherProCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.hass.bus.async_fire(
                 EVENT_NOTICE,
                 {
-                    "url": f"/{PANEL_PATH}",
+                    "url": f"/{PANEL_PATH}/driving"
+                    if notice["kind"] == "driving"
+                    else f"/{PANEL_PATH}",
                     "tag": f"weather-pro-{notice['kind']}",
                     **notice,
                     "person": who,

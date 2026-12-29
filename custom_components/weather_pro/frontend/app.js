@@ -1,5 +1,6 @@
 // Weather Pro: a map with a sheet of weather over it. Used in Home Assistant's menu and on the home screen.
-// Whoever shows it sets `get`, a function (path, method, body) for /api/<path>, and may set `alert`, an alert's id.
+// Whoever shows it sets `get`, a function (path, method, body) for /api/<path>, and may set `alert`, an alert's id,
+// or `section`, 'weather' or 'driving'.
 import { icon } from './icons.js';
 import { WeatherMap } from './map.js';
 import {
@@ -36,7 +37,8 @@ const deg = (value) => (value == null ? '–' : `${Math.round(value)}°`);
 
 const STYLE = `
 :host { display: block; position: relative; overflow: hidden; background: #0b1220; color: #e8edf5; -webkit-text-size-adjust: 100%;
-  font-family: -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif; --side: max(16px, env(safe-area-inset-left)); --muted: #a3b0c2; }
+  font-family: -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif; --side: max(16px, env(safe-area-inset-left)); --muted: #a3b0c2;
+  --nav: calc(56px + env(safe-area-inset-bottom)); }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; }
 button:focus-visible, a:focus-visible { outline: 2px solid #67e8f9; outline-offset: 2px; }
@@ -78,12 +80,12 @@ button:focus-visible, a:focus-visible { outline: 2px solid #67e8f9; outline-offs
 .credit { margin-left: auto; font-size: 9px; color: rgba(255, 255, 255, .75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .low .lower, .low .zoom, .snug [data-do=in], .snug [data-do=out] { display: none; }
 
-.sheet { position: absolute; inset: var(--top) 0 0; z-index: 2; display: flex; flex-direction: column; border-radius: 22px 22px 0 0; border-top: 1px solid rgba(255, 255, 255, .12);
+.sheet { position: absolute; inset: var(--top) 0 var(--nav); z-index: 2; display: flex; flex-direction: column; border-radius: 22px 22px 0 0; border-top: 1px solid rgba(255, 255, 255, .12);
   background: linear-gradient(180deg, #131c2e, #0d1422 40%); box-shadow: 0 -8px 30px rgba(0, 0, 0, .4); }
 :host(.slide) .sheet, :host(.slide) .mapbox { transition: inset .25s ease, height .25s ease; }
 .handle { flex: none; width: 100%; height: 26px; display: grid; place-items: center; touch-action: none; cursor: grab; }
 .handle::after { content: ''; width: 40px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .3); }
-.scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--side) calc(env(safe-area-inset-bottom) + 20px); }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--side) 20px; }
 .now { display: flex; align-items: center; gap: 16px; }
 .degrees { font-size: 68px; font-weight: 200; letter-spacing: -.03em; line-height: 1; }
 .sky { font-size: 17px; font-weight: 600; }
@@ -113,18 +115,15 @@ button:focus-visible, a:focus-visible { outline: 2px solid #67e8f9; outline-offs
 .fall span { display: flex; align-items: flex-end; height: 40px; margin: 4px 0; }
 .fall i { width: 100%; max-width: 34px; margin: 0 auto; min-height: 1px; border-radius: 4px 4px 0 0; background: linear-gradient(#f0f9ff, #7dd3fc); }
 .icy { margin: 8px 0 0; font-size: 13px; color: #fcd34d; }
-.drive { padding: 12px 12px 4px; }
-.drive header { align-items: center; justify-content: flex-start; }
-.drive header .icon { width: 18px; height: 18px; }
 .good { --tone: #4ade80; } .care { --tone: #fbbf24; } .no { --tone: #f87171; }
-.ride { display: grid; grid-template-columns: 28px 1fr 18px; gap: 2px 12px; align-items: center; width: 100%; padding: 12px 0; text-align: left; }
-.ride + .ride { border-top: 1px solid rgba(255, 255, 255, .1); }
+.ride { display: grid; grid-template-columns: 28px 1fr 18px; gap: 2px 12px; align-items: center; width: 100%; padding: 14px; text-align: left; }
 .ride > .icon:first-child { width: 28px; height: 28px; color: var(--tone); }
 .ride > .icon:last-child { width: 18px; height: 18px; opacity: .6; }
 .ride small { display: block; font-size: 13px; color: var(--muted); }
 .ride b { display: block; font-size: 17px; color: var(--tone); }
 .ride span span { font-size: 13px; color: #cdd7e4; }
 .ride .outlook { grid-column: 1 / -1; margin-top: 8px; }
+.ride .day-long { grid-column: 1 / -1; display: flex; justify-content: space-between; color: var(--muted); }
 .outlook { display: flex; align-items: flex-end; gap: 2px; height: 22px; }
 .outlook i { flex: 1; border-radius: 2px; background: var(--tone); }
 .outlook .good { height: 100%; } .outlook .care { height: 60%; } .outlook .no { height: 25%; }
@@ -133,11 +132,18 @@ button:focus-visible, a:focus-visible { outline: 2px solid #67e8f9; outline-offs
 .times span { flex: 1; white-space: nowrap; }
 .gear { display: inline-block; padding: 6px 12px; border-radius: 10px; background: rgba(255, 255, 255, .14); font-size: 20px; font-weight: 700; }
 .gear small { font-size: 14px; font-weight: 500; }
-.drive header .add { margin: -10px -6px -10px auto; height: 44px; padding: 0 6px; display: flex; align-items: center; gap: 4px; color: #67e8f9; font-size: 13px; font-weight: 700; }
-.first { display: grid; grid-template-columns: 28px 1fr 18px; gap: 12px; align-items: center; width: 100%; min-height: 56px; text-align: left; }
-.first > .icon:first-child { width: 28px; height: 28px; color: #67e8f9; }
-.first b { display: block; font-size: 17px; }
-.first span span { font-size: 13px; color: #cdd7e4; }
+.road h1 { margin: 8px 0 0; font-size: 28px; }
+.where { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
+.state { display: flex; align-items: center; gap: 14px; }
+.state .icon { width: 28px; height: 28px; color: #67e8f9; }
+.state small { display: block; font-size: 13px; color: var(--muted); }
+.road .empty b { font-size: 20px; color: #fff; }
+.road .official { width: 100%; font-size: 16px; }
+.nav { position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; height: var(--nav); padding-bottom: env(safe-area-inset-bottom); display: flex; background: #101828; border-top: 1px solid rgba(255, 255, 255, .14); }
+.nav button { flex: 1; display: grid; place-content: center; justify-items: center; gap: 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.nav button[aria-current] { color: #67e8f9; }
+.nav span { position: relative; }
+.nav i { position: absolute; top: -2px; right: -7px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #101828; box-sizing: content-box; background: var(--tone); }
 form h1 { margin: 6px 0 0; font-size: 26px; }
 form input[type=text] { width: 100%; height: 50px; margin-top: 6px; padding: 0 14px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .25); background: rgba(255, 255, 255, .06); color: #fff; font: inherit; font-size: 17px; }
 .kinds { display: grid; gap: 8px; margin-top: 8px; }
@@ -187,8 +193,9 @@ form .official:disabled { opacity: .5; }
 .foot .icon { width: 18px; height: 18px; }
 .empty { padding: 32px 0; text-align: center; color: var(--muted); line-height: 1.5; }
 
-.page { position: absolute; inset: 0; z-index: 5; overflow-y: auto; background: #0d1422; padding: calc(var(--inset-top, 0px) + 6px) var(--side) calc(env(safe-area-inset-bottom) + 24px); animation: in .2s ease; }
-.page[hidden] { display: none; }
+.page, .road { position: absolute; inset: 0 0 var(--nav); z-index: 5; overflow-y: auto; background: #0d1422; padding: calc(var(--inset-top, 0px) + 6px) var(--side) 24px; }
+.page { animation: in .2s ease; }
+.road { z-index: 4; }
 @keyframes in { from { transform: translateX(24px); opacity: 0; } }
 .back { height: 48px; display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .hero { padding: 16px; border-radius: 18px; background: color-mix(in srgb, var(--tone) 22%, #0d1422); border: 1px solid color-mix(in srgb, var(--tone) 60%, transparent); }
@@ -210,16 +217,17 @@ h2 { margin: 0; }
 
 /* A phone on its side: the map and the sheet next to each other. */
 :host(.side) .mapbox { height: auto; bottom: 0; right: 380px; }
-:host(.side) .sheet { inset: 0 0 0 auto; width: 380px; border-radius: 0; border-top: 0; padding-top: 10px; }
-:host(.side) .page { left: auto; width: 380px; }
+:host(.side) .sheet { inset: 0 0 var(--nav) auto; width: 380px; border-radius: 0; border-top: 0; padding-top: 10px; }
+:host(.side) :is(.page, .road, .nav) { left: auto; width: 380px; }
 :host(.side) .handle, :host(.wide) .handle { display: none; }
 
 /* A desktop: the map, everything about now and the days on the right, the hours along the bottom. */
 :host(.wide) { --side: 20px; --panel: clamp(360px, 30%, 460px); --dock: 262px; }
 :host(.wide.tall) { --dock: 404px; }
 :host(.wide) .mapbox { height: auto; right: var(--panel); bottom: var(--dock); }
-:host(.wide) .sheet { inset: 0 0 0 auto; width: var(--panel); border-radius: 0; border-top: 0; border-left: 1px solid rgba(255, 255, 255, .1); padding-top: 18px; }
-:host(.wide) .page { left: auto; width: var(--panel); }
+:host(.wide) .sheet { inset: 0 0 var(--nav) auto; width: var(--panel); border-radius: 0; border-top: 0; border-left: 1px solid rgba(255, 255, 255, .1); padding-top: 18px; }
+:host(.wide) :is(.page, .road, .nav) { left: auto; width: var(--panel); }
+:host(.wide) .nav { border-left: 1px solid rgba(255, 255, 255, .1); }
 :host(.wide) .dock { position: absolute; left: 0; right: var(--panel); bottom: 0; height: var(--dock); z-index: 2; padding: 0 20px; overflow: hidden;
   background: #101828; border-top: 1px solid rgba(255, 255, 255, .1); }
 :host(.wide) .tabs { display: none; }
@@ -243,7 +251,7 @@ h2 { margin: 0; }
 :host(.wide) .hoursbox .strip::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .3); border-radius: 3px; }
 
 @media (hover: hover) {
-  .glass:hover, .chips button:hover, .tabs button:hover, .foot button:hover, .back:hover { filter: brightness(1.35); }
+  .glass:hover, .nav button:hover, .ride:hover, .chips button:hover, .tabs button:hover, .foot button:hover, .back:hover { filter: brightness(1.35); }
   .layers button[aria-pressed=true]:hover, .official:hover { filter: brightness(1.1); }
   .day:hover { background: rgba(255, 255, 255, .05); }
   .alert:hover { background: color-mix(in srgb, var(--tone) 30%, #0d1422); }
@@ -253,7 +261,7 @@ h2 { margin: 0; }
 
 class WeatherProApp extends HTMLElement {
   #root; #get = null; #data = null; #failed = false; #map = null; #timer = 0; #tab = 'chart'; #part = ''; #wide = false; #tall = false;
-  #alert = null; #day = null; #ride = null; #form = null; #snap = 1; #dragging = false; #size; #asking = null; #soon = 0;
+  #alert = null; #day = null; #ride = null; #form = null; #section = 'weather'; #snap = 1; #dragging = false; #size; #asking = null; #soon = 0;
 
   constructor() {
     super();
@@ -274,11 +282,11 @@ class WeatherProApp extends HTMLElement {
           <div class="keys"><span class="legend"></span><span class="credit">NEXRAD/IEM · Esri · Open-Meteo</span></div></div>
       </div>
       <div class="sheet"><button type="button" class="handle" aria-label="Resize the map"></button>
-        <div class="scroll"><div class="head"></div><div class="alerts"></div><div class="housebox"></div><div class="rainbox"></div><div class="snowbox"></div><div class="drivebox"></div><div class="strip tiles"></div>
+        <div class="scroll"><div class="head"></div><div class="alerts"></div><div class="housebox"></div><div class="rainbox"></div><div class="snowbox"></div><div class="strip tiles"></div>
           <div class="tabs" role="tablist">${[['chart', 'Chart'], ['hours', 'Hourly'], ['days', '8 days']].map(([id, name]) =>
             `<button type="button" role="tab" data-tab="${id}">${name}</button>`).join('')}</div>
           <div class="dock"><div class="chartbox"></div><div class="hoursbox"></div></div><div class="daysbox"></div><div class="foot"></div></div></div>
-      <div class="page" hidden></div>`;
+      <div class="road" hidden></div><div class="page" hidden></div><nav class="nav" aria-label="Sections"></nav>`;
     this.#root.addEventListener('click', (event) => this.#click(event));
     this.#$('.time input').addEventListener('input', (event) => this.#map?.show(this.#map.steps[event.target.value]));
     // A mouse wheel only turns up and down, and these lists run sideways.
@@ -336,6 +344,24 @@ class WeatherProApp extends HTMLElement {
     this.#renderPage();
   }
 
+  /** 'weather' or 'driving'. */
+  set section(name) {
+    if (name === this.#section) return;
+    this.#section = name;
+    this.#day = this.#ride = this.#form = null;
+    this.#$('.road').scrollTop = 0;
+    if (this.isConnected) this.#render();
+    this.#renderPage();
+  }
+
+  #go(name) {
+    this.#alert = this.#day = this.#ride = this.#form = null;
+    this.section = name;
+    this.#renderPage();
+    this.#$(`[data-section=${name}]`)?.focus({ preventScroll: true });
+    this.#tell('section-opened', name);
+  }
+
   async #load() {
     if (!this.#get || !this.isConnected) return;
     this.#asking ??= this.#get('weather_pro/data').then((data) => {
@@ -370,6 +396,7 @@ class WeatherProApp extends HTMLElement {
     this.#$('.tabs').hidden = !data;
     if (!data) {
       this.#put('.head', `<div class="empty">${this.#failed ? 'The weather could not be read.<br>Trying again by itself.' : 'Reading the weather…'}</div>`);
+      this.#renderDrive(false);
       this.#renderMapButtons();
       return;
     }
@@ -449,17 +476,31 @@ class WeatherProApp extends HTMLElement {
   }
 
   #renderDrive(stale) {
-    const { driving } = this.#data;
+    const { driving, place } = this.#data ?? {};
     // Old weather must not send anybody out.
-    if (!driving || stale || this.#failed) { this.#put('.drivebox', ''); return; }
-    if (!driving.vehicles.length) {
-      this.#put('.drivebox', `<div class="card"><button type="button" class="first" data-do="add">${icon('road')}<span><b>What do you drive?</b><span>Add a car, truck or motorcycle to see if the road suits it</span></span>${icon('chevron-right')}</button></div>`);
+    const known = driving && !stale && !this.#failed;
+    const rides = driving?.vehicles ?? [];
+    const worst = known ? Math.max(0, ...rides.map((v) => v.level)) : 0;
+    this.#put('.nav', [['weather', 'weather-partly-cloudy', 'Weather'], ['driving', 'road', 'Driving']].map(([id, image, name]) =>
+      `<button type="button" data-section="${id}"${this.#section === id ? ' aria-current="page"' : ''}><span>${icon(image)}${id === 'driving' && worst ? `<i class="${LEVELS[worst]}" title="${worst === 2 ? 'Not a good time for a vehicle of yours' : 'Take care'}"></i>` : ''}</span>${name}</button>`).join(''));
+    this.#$('.road').hidden = this.#section !== 'driving';
+    const add = `<button type="button" class="official" data-do="add">${icon('plus')}Add a vehicle</button>`;
+    const top = `<h1>Driving</h1><p class="where">${escape(place?.name)}</p>`;
+    if (!place) { this.#put('.road', `<h1>Driving</h1><div class="empty">${this.#failed ? 'The weather could not be read.<br>Trying again by itself.' : 'Reading the weather…'}</div>`); return; }
+    if (!known) {
+      this.#put('.road', `${top}<div class="empty">${this.#failed ? 'No connection just now.' : 'The weather is too old for advice.'}<br>Trying again by itself.</div>${this.#failed ? '' : add}`);
       return;
     }
-    this.#put('.drivebox', `<div class="card drive"><header>${icon('road')}<span>Road: ${escape(driving.road_words)}</span><button type="button" class="add" data-do="add" aria-label="Add a vehicle">${icon('plus')}Add</button></header>
-      ${driving.vehicles.map((v) => `<button type="button" class="ride ${LEVELS[v.level]}" data-ride="${escape(v.id)}">${ride(v.kind)}
+    const state = `<div class="card state">${icon('road')}<span><small>Road now</small><b>${escape(driving.road_words)}</b></span></div>`;
+    if (!rides.length) {
+      this.#put('.road', `${top}${state}<div class="empty"><b>What do you drive?</b><br>Add it, and see here if the road suits it.</div>${add}`);
+      return;
+    }
+    this.#put('.road', `${top}${state}
+      ${rides.map((v) => `<button type="button" class="card ride ${LEVELS[v.level]}" data-ride="${escape(v.id)}">${ride(v.kind)}
         <span><small>${escape(v.name)}${v.mode ? ` · ${escape(v.mode.name)}` : ''}</small><b>${escape(v.verdict)}</b><span>${escape(v.reasons[0] ? `${v.reasons[0].words}. ${v.change}` : v.change)}</span></span>
-        ${icon('chevron-right')}${this.#outlook(v.hours.slice(0, 24))}</button>`).join('')}</div>`);
+        ${icon('chevron-right')}${this.#outlook(v.hours.slice(0, 24))}<span class="day-long"><span>Now</span><span>24 hours</span></span></button>`).join('')}
+      <div class="key-row"><span class="good">Good</span><span class="care">Care</span><span class="no">Don’t</span></div>${add}`);
   }
 
   #openRide(id) {
@@ -526,7 +567,7 @@ class WeatherProApp extends HTMLElement {
 
   #renderRide() {
     const { driving, tz } = this.#data;
-    const back = `<button type="button" class="back" data-do="back">${icon('arrow-left')}Weather</button>`;
+    const back = `<button type="button" class="back" data-do="back">${icon('arrow-left')}Driving</button>`;
     const v = driving?.vehicles.find((one) => one.id === this.#ride);
     const old = this.#failed || Date.now() / 1000 - this.#data.updated > STALE_SECONDS;
     if (!v || old) {
@@ -779,8 +820,9 @@ class WeatherProApp extends HTMLElement {
   #click(event) {
     const button = event.target.closest('button');
     if (!button) return;
-    const { do: act, layer, tab, part, alert, day, ride: vehicle } = button.dataset;
-    if (layer) this.#map?.toggle(layer);
+    const { do: act, layer, tab, part, alert, day, section, ride: vehicle } = button.dataset;
+    if (section) this.#go(section);
+    else if (layer) this.#map?.toggle(layer);
     else if (tab) { this.#tab = tab; this.#render(); }
     else if (part) { this.#part = part; this.#render(); }
     else if (alert) { this.alert = alert; this.#$('.page').scrollTop = 0; this.#tell('alert-opened', alert); }

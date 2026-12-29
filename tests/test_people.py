@@ -184,6 +184,7 @@ async def test_worse_driving_is_told(hass, world):
     assert [d["person"] for d in driving] == ["person.bob"]
     assert driving[0]["level"] == 2
     assert driving[0]["title"] == "Bike: leave it parked"
+    assert driving[0]["url"] == "/weather-pro/driving"
 
 
 async def test_an_old_place_says_so(hass, world, freezer):
