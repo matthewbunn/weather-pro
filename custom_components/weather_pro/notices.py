@@ -94,7 +94,7 @@ def vehicle_words(vehicle: dict[str, Any]) -> str:
     return f"{vehicle['name']}: {vehicle['verdict'].lower()}{why}. {vehicle['change']}."
 
 
-def briefing(data: dict[str, Any]) -> dict[str, Any]:
+def briefing(data: dict[str, Any], commute: dict[str, Any] | None = None) -> dict[str, Any]:
     """Return the numbers and texts for notifications at a fixed time."""
     now = time.time()
     today = next((d for d in data["daily"] if d["time"] + 86400 > now), data["daily"][0])
@@ -112,6 +112,10 @@ def briefing(data: dict[str, Any]) -> dict[str, Any]:
         f" {chance}% chance of rain or snow.",
         *(vehicle_words(v) for v in vehicles),
     ]
+    if commute and commute["today"]:
+        extra = max(trip["extra"] for trip in commute["trips"])
+        longer = f" Allow {extra} more minutes." if extra else ""
+        lines.append(f"Commute: {commute['title']}. {commute['why']}.{longer}")
     soon, later = most(7200), most(14400)
     return {
         "message": "\n".join(lines),

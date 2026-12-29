@@ -14,6 +14,7 @@ import voluptuous as vol
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.core import HomeAssistant
 
+from .commutes import COMMUTE, COMMUTES
 from .const import APP_PATH, DOMAIN
 from .coordinator import WeatherProCoordinator
 from .sources import Box
@@ -129,6 +130,38 @@ class VehiclesView(HomeAssistantView):
         user = request["hass_user"].id
         await garage.async_drop(user, vehicle_id)
         return self.json({"vehicles": garage.of(user)})
+
+
+class CommuteView(HomeAssistantView):
+    """Lets everybody keep their own commute."""
+
+    url = "/api/weather_pro/commute"
+    name = "api:weather_pro:commute"
+
+    async def post(self, request: web.Request) -> web.Response:
+        """Keep your commute, and read the weather at the other end."""
+        try:
+            commute = COMMUTE(await request.json())
+        except (ValueError, vol.Invalid):
+            raise web.HTTPBadRequest from None
+        hass = request.app[KEY_HASS]
+        coordinator = _coordinator(hass)
+        user = request["hass_user"].id
+        if commute["place"] is not None:
+            offered = coordinator.commute_places(user)
+            place = next((p for p in offered if p["id"] == commute["place"]), None)
+            if place is None:
+                raise web.HTTPBadRequest
+            commute["place"] = place
+        await hass.data[COMMUTES].async_put(user, commute)
+        if commute["place"]:
+            await coordinator.async_refresh()
+        return self.json({"commute": commute})
+
+    async def delete(self, request: web.Request) -> web.Response:
+        """Forget your commute."""
+        await request.app[KEY_HASS].data[COMMUTES].async_drop(request["hass_user"].id)
+        return self.json({"commute": None})
 
 
 class GridView(HomeAssistantView):

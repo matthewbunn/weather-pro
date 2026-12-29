@@ -13,6 +13,7 @@ from homeassistant.helpers.event import TrackStates, async_track_state_change_fi
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
+from .commutes import COMMUTES, Commutes
 from .const import APP_PATH, DOMAIN, PANEL_PATH
 from .coordinator import (
     WeatherProConfigEntry,
@@ -21,7 +22,14 @@ from .coordinator import (
 )
 from .people import person_of
 from .vehicles import GARAGE, Garage
-from .views import AppView, DataView, GridView, VehiclesView, load_app_files
+from .views import (
+    AppView,
+    CommuteView,
+    DataView,
+    GridView,
+    VehiclesView,
+    load_app_files,
+)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -34,8 +42,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.http.register_view(DataView())
     hass.http.register_view(GridView())
     hass.http.register_view(VehiclesView())
+    hass.http.register_view(CommuteView())
     hass.data[GARAGE] = Garage(hass)
     await hass.data[GARAGE].async_load()
+    hass.data[COMMUTES] = Commutes(hass)
+    await hass.data[COMMUTES].async_load()
 
     async def briefing(call: ServiceCall) -> ServiceResponse:
         """Return the weather where each person is, in words. Only administrators get all."""
@@ -90,6 +101,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: WeatherProConfigEntry) 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: WeatherProConfigEntry) -> None:
-    """Forget the vehicles, and where everybody was."""
+    """Forget the vehicles and commutes, and where everybody was."""
     await hass.data[GARAGE].async_forget()
+    await hass.data[COMMUTES].async_forget()
     await async_forget_people(hass)

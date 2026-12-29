@@ -13,6 +13,7 @@ from homeassistant.core import Context
 from homeassistant.setup import async_setup_component
 
 from custom_components.weather_pro import notices, people, sources as services
+from custom_components.weather_pro.commutes import Commutes
 
 NOW = 1798502400
 RICHMOND = (37.54, -77.44)
@@ -280,3 +281,56 @@ def test_words():
     assert [notices.ago(s) for s in (10, 3000, 7200, 200000)] == [
         "1 min ago", "50 min ago", "2 hours ago", "2 days ago",
     ]
+
+
+async def test_everybody_keeps_their_own_commute(
+    hass, world, hass_client, hass_client_no_auth, hass_admin_user, hass_read_only_access_token
+):
+    """The other end gets its own weather, and nobody sees somebody else's commute."""
+    hass.states.async_set("zone.work", "0", {"latitude": 38.9, "longitude": -77.0, "friendly_name": "Work"})
+    mine = await hass_client()
+    theirs = await hass_client(hass_read_only_access_token)
+    url = "/api/weather_pro/commute"
+
+    async def shown(client):
+        return (await (await client.get("/api/weather_pro/data")).json())["commute"]
+
+    now = time.gmtime()
+    good = {
+        "days": [0, 1, 2, 3, 4, 5, 6], "leave": f"{(now.tm_hour + 2) % 24:02}:00",
+        "back": f"{(now.tm_hour + 5) % 24:02}:00", "minutes": 30, "place": "zone.work",
+    }
+    before = await shown(mine)
+    assert (before["mine"], before["plan"]) == (None, None)
+    assert before["places"][0] == {"id": "zone.work", "name": "Work"}
+    assert any(p["name"] == "Norfolk" for p in before["places"])
+    assert (await mine.post(url, json=good)).status == 200
+    assert (38.9, -77.0) in world.read
+    found = await shown(mine)
+    assert (found["mine"], found["place"]) == (good, "Work")
+    assert found["plan"]["trips"][0]["way"] == "out"
+    assert (await shown(theirs))["mine"] is None
+
+    for wrong in (
+        {**good, "days": []}, {**good, "days": [7]}, {**good, "leave": "7:30"},
+        {**good, "back": "25:00"}, {**good, "minutes": 0}, {**good, "place": "zone.nowhere"}, [],
+    ):
+        assert (await mine.post(url, json=wrong)).status == 400
+    assert (await (await hass_client_no_auth()).post(url, json=good)).status == 401
+
+    hass.states.async_remove("zone.work")  # still theirs to keep
+    assert (await shown(mine))["mine"]["place"] == "zone.work"
+    again = Commutes(hass)  # after a restart
+    await again.async_load()
+    assert again.of(hass_admin_user.id)["place"]["name"] == "Work"
+    assert (await theirs.delete(url)).status == 200
+    assert (await shown(mine))["mine"] == good
+    assert (await mine.delete(url)).status == 200
+    assert (await shown(mine))["mine"] is None
+
+
+def test_the_briefing_names_the_commute():
+    plan = {"today": True, "title": "Take Truck", "why": "Rain", "trips": [{"extra": 10}, {"extra": 0}]}
+    data = {**weather(50), "metric": False}
+    assert notices.briefing(data, plan)["message"].endswith("Commute: Take Truck. Rain. Allow 10 more minutes.")
+    assert "Commute" not in notices.briefing(data, {**plan, "today": False})["message"]

@@ -111,8 +111,13 @@ def _hour(raw: dict[str, Any], metric: bool) -> Hour:
     )
 
 
-def road(forecast: dict[str, Any], metric: bool, now: float) -> list[Hour]:
-    """Work out the road from the hour that runs now, from the rain before it on."""
+def road(
+    forecast: dict[str, Any], metric: bool, now: float, ahead: int | None = AHEAD
+) -> list[Hour]:
+    """Work out the road from the hour that runs now, from the rain before it on.
+
+    `ahead` is for how many hours. None gives all there are.
+    """
     step = next(
         (s for s in forecast.get("minutely", []) if s["time"] <= now < s["time"] + 900),
         None,
@@ -150,7 +155,12 @@ def road(forecast: dict[str, Any], metric: bool, now: float) -> list[Hour]:
         # What is left when the hour is over. Ice does not evaporate.
         water = max(0, water - (0 if frozen else h.dries)) * TRAFFIC
         snow *= math.exp(-0.05 if frozen else -0.45)
-    return found[:AHEAD]
+    return found[:ahead]
+
+
+def temperatures(hours: list[dict[str, Any]], metric: bool) -> list[float]:
+    """Return the air temperature of each hour in °C."""
+    return [_hour(h, metric).air for h in hours if h.get("temperature_2m") is not None]
 
 
 # Official alerts that matter on the road: how bad on a motorcycle, and in the rest.
