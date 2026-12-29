@@ -9,6 +9,7 @@ from pytest_homeassistant_custom_component.common import (
     async_capture_events,
 )
 
+from homeassistant.core import Context
 from homeassistant.setup import async_setup_component
 
 from custom_components.weather_pro import notices, people, sources as services
@@ -229,7 +230,7 @@ async def test_no_place_and_no_service(hass, world):
     assert world.coordinator._people["person.bob"]["place"]["name"] == "Near Richmond"
 
 
-async def test_briefing(hass, world):
+async def test_briefing(hass, world, hass_read_only_user):
     """The action returns what an automation needs for each person."""
     answer = await hass.services.async_call(
         "weather_pro", "briefing", blocking=True, return_response=True
@@ -240,6 +241,11 @@ async def test_briefing(hass, world):
     assert bob["message"] == "High 51°, low 30°, 20% chance of rain or snow."
     assert bob["umbrella"] is True
     assert ann["freeze"] is False
+    answer = await hass.services.async_call(
+        "weather_pro", "briefing", blocking=True, return_response=True,
+        context=Context(user_id=hass_read_only_user.id),
+    )
+    assert [one["person"] for one in answer["people"]] == ["person.bob"]
 
 
 async def test_phones(hass, enable_custom_integrations):

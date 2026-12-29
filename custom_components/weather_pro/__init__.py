@@ -14,8 +14,14 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
 from .const import APP_PATH, DOMAIN, PANEL_PATH
-from .coordinator import WeatherProConfigEntry, WeatherProCoordinator
-from .views import AppView, DataView, GridView, load_app_files
+from .coordinator import (
+    WeatherProConfigEntry,
+    WeatherProCoordinator,
+    async_forget_people,
+)
+from .people import person_of
+from .vehicles import GARAGE, Garage
+from .views import AppView, DataView, GridView, VehiclesView, load_app_files
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -27,13 +33,22 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.http.register_view(AppView(files))
     hass.http.register_view(DataView())
     hass.http.register_view(GridView())
+    hass.http.register_view(VehiclesView())
+    hass.data[GARAGE] = Garage(hass)
+    await hass.data[GARAGE].async_load()
 
     async def briefing(call: ServiceCall) -> ServiceResponse:
-        """Return the weather where each person is, in words."""
+        """Return the weather where each person is, in words. Only administrators get all."""
         entries = hass.config_entries.async_loaded_entries(DOMAIN)
         if not entries:
             raise ServiceValidationError("Weather Pro is not running")
-        return {"people": entries[0].runtime_data.briefings()}
+        found = entries[0].runtime_data.briefings()
+        user_id = call.context.user_id
+        user = await hass.auth.async_get_user(user_id) if user_id else None
+        if user and not user.is_admin:
+            mine = person_of(hass, user_id)
+            found = [one for one in found if one["person"] == mine]
+        return {"people": found}
 
     hass.services.async_register(
         DOMAIN, "briefing", briefing, supports_response=SupportsResponse.ONLY
@@ -72,3 +87,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: WeatherProConfigEntry) -
 async def async_unload_entry(hass: HomeAssistant, entry: WeatherProConfigEntry) -> bool:
     """Nothing to unload beyond what the entry already cleans up."""
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: WeatherProConfigEntry) -> None:
+    """Forget the vehicles, and where everybody was."""
+    await hass.data[GARAGE].async_forget()
+    await async_forget_people(hass)

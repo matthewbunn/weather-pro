@@ -7,17 +7,11 @@
     "step": {
       "user": {
         "title": "Where should the weather be for?",
-        "data": {
-          "name": "Name shown in the app",
-          "location": "Location"
-        }
+        "data": { "name": "Name shown in the app", "location": "Location" }
       },
       "reconfigure": {
         "title": "Change the place",
-        "data": {
-          "name": "Name shown in the app",
-          "location": "Location"
-        }
+        "data": { "name": "Name shown in the app", "location": "Location" }
       }
     }
   },
@@ -26,54 +20,7 @@
       "init": {
         "title": "Rain warnings",
         "description": "Weather Pro says when one of these is open and rain or snow is less than 30 minutes away. Leave it empty for no warnings.",
-        "data": {
-          "watched": "Windows, doors and garages to watch"
-        }
-      }
-    }
-  },
-  "config_subentries": {
-    "vehicle": {
-      "entry_type": "Vehicle",
-      "initiate_flow": {
-        "user": "Add vehicle",
-        "reconfigure": "Change vehicle"
-      },
-      "step": {
-        "user": {
-          "title": "Add a vehicle",
-          "description": "Weather Pro says when the road suits it, and when to wait.",
-          "data": {
-            "name": "Name",
-            "kind": "What is it?",
-            "person": "Who drives it?"
-          },
-          "data_description": {
-            "person": "Only this person sees it, when their account is linked to them under Settings > People. Leave it empty to show it to everybody."
-          }
-        },
-        "reconfigure": {
-          "title": "Change the vehicle",
-          "data": {
-            "name": "Name",
-            "kind": "What is it?",
-            "person": "Who drives it?"
-          },
-          "data_description": {
-            "person": "Only this person sees it, when their account is linked to them under Settings > People. Leave it empty to show it to everybody."
-          }
-        }
-      }
-    }
-  },
-  "selector": {
-    "kind": {
-      "options": {
-        "motorcycle": "Motorcycle",
-        "car": "Two-wheel drive",
-        "awd": "All-wheel drive, works by itself",
-        "4x4_part": "4x4 with H2, H4 and L4",
-        "4x4_center": "4x4 with H2, H4, L4 and a center lock"
+        "data": { "watched": "Windows, doors and garages to watch" }
       }
     }
   },

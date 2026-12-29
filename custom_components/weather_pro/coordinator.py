@@ -427,5 +427,11 @@ def _point(spot: Spot) -> tuple[float, float]:
     return round(spot.lat, 2), round(spot.lon, 2)
 
 
+async def async_forget_people(hass: HomeAssistant) -> None:
+    """Remove what was kept about everybody, when Weather Pro is removed."""
+    for name in ("people", "seen_alerts"):
+        await Store(hass, 1, f"{DOMAIN}.{name}").async_remove()
+
+
 def _load_cities() -> list[list]:
     return json.loads((Path(__file__).parent / "cities.json").read_text("utf-8"))

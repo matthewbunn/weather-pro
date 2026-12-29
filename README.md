@@ -72,11 +72,11 @@ For a notification, use the event `weather_pro_open_in_rain`. It carries `names`
 
 ## Driving advice
 
-Add what you drive under **Settings > Devices & services > Weather Pro > Add vehicle**: a motorcycle, a two-wheel drive, an all-wheel drive, or a 4x4 with or without a center lock. Pick who drives it, and only that person sees it.
+Tap **What do you drive?** in the app and add your vehicles: a car, a 4x4, a van or a motorcycle. Everybody with a Home Assistant account adds their own, and sees only those. Vehicles are kept on your Home Assistant and sent nowhere.
 
 Each vehicle gets a verdict, the reason, and a bar for each hour. A 4x4 also gets the mode to drive in. The app works out how wet the road is from the last day of rain, and how fast sun, wind and traffic dry it. Ice, frost, snow, gusts, fog, lightning, cold and official alerts count too.
 
-**It is worked out, not measured.** It can't see a puddle, a shaded bridge or salt on the road. Look before you go. The 4x4 modes follow Toyota's 4Runner manuals, so check your own manual.
+**It is worked out, not measured.** It can't see a puddle, a shaded bridge or salt on the road. Look before you go. The 4x4 modes are general advice, based on Toyota's 4Runner manuals. Your own manual comes first.
 
 ## Good to know
 
