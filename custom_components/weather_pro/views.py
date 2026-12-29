@@ -7,15 +7,18 @@ needs a sign-in.
 
 import hashlib
 from pathlib import Path
+import time
 
 from aiohttp import web
 
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.core import HomeAssistant
 
+from . import driving
 from .const import APP_PATH, DOMAIN
 from .coordinator import WeatherProCoordinator
 from .sources import Box
+from .vehicles import vehicles_for
 
 TYPES = {
     ".html": "text/html",
@@ -85,11 +88,19 @@ class DataView(HomeAssistantView):
 
     async def get(self, request: web.Request) -> web.Response:
         """Return the newest that is known."""
-        coordinator = _coordinator(request.app[KEY_HASS])
+        hass = request.app[KEY_HASS]
+        coordinator = _coordinator(hass)
         # A window may have been closed since the last refresh.
         found = coordinator.house()
         house = found and {**found, "open": list(found["open"].values())}
-        return self.json({**coordinator.data, "house": house})
+        data = coordinator.data
+        vehicles = vehicles_for(hass, coordinator.config_entry, request["hass_user"].id)
+        advice = driving.report(
+            data, data["alerts"], vehicles, data["metric"], time.time()
+        )
+        # The app has no use for the hours that are over.
+        shown = {name: value for name, value in data.items() if name != "past"}
+        return self.json({**shown, "house": house, "driving": advice})
 
 
 class GridView(HomeAssistantView):

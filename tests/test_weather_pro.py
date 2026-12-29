@@ -15,6 +15,7 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from custom_components.weather_pro import sources as services
+from custom_components.weather_pro.vehicles import vehicles_for
 
 FORECAST = {"tz": "UTC", "current": {}, "minutely": [], "hourly": [], "daily": []}
 
@@ -170,6 +171,7 @@ async def test_amounts_belong_to_the_time_after_each_step():
         "hourly": {
             "time": [now - 7200, now, now + 3600], "precipitation_probability": [1, 2, 3],
             "precipitation": [1, 2, 3], "snowfall": [1, 2, 3], "weather_code": [7, 8, 9],
+            "et0_fao_evapotranspiration": [1, 2, 3],
         },
         "daily": {"time": [now - 86400, now]},
     }
@@ -179,6 +181,7 @@ async def test_amounts_belong_to_the_time_after_each_step():
     assert [(h["time"], h["precipitation_probability"], h["weather_code"]) for h in found["hourly"]] == [
         (now, 3, 8), (now + 3600, 3, 9),
     ]
+    assert [h["time"] for h in found["past"]] == [now - 7200]
     assert found["yesterday"]["time"] == now - 86400
     assert [day["time"] for day in found["daily"]] == [now]
 
@@ -215,3 +218,50 @@ async def test_the_map_is_read_where_it_is_looked_at(hass, sources, hass_client)
             assert (await look(50, 0, 51, 1))[0] == 503
     for wrong in ((5, 0, 1, 1), ("nan", 0, 1, 1), (0, 0, 1, 500)):
         assert (await look(*wrong))[0] == 400
+
+
+async def test_everybody_sees_their_own_vehicles(hass, sources, hass_client, hass_admin_user):
+    """A vehicle is added in a form, and shown to who drives it."""
+    entry = hass.config_entries.async_entries("weather_pro")[0]
+    hass.states.async_set("person.me", "home", {"user_id": hass_admin_user.id})
+    hass.states.async_set("person.other", "home", {"user_id": "someone"})
+    for vehicle in (
+        {"name": "Mine", "kind": "motorcycle", "person": "person.me"},
+        {"name": "Theirs", "kind": "awd", "person": "person.other"},
+        {"name": "Shared", "kind": "car"},
+    ):
+        form = await hass.config_entries.subentries.async_init(
+            (entry.entry_id, "vehicle"), context={"source": "user"}
+        )
+        made = await hass.config_entries.subentries.async_configure(form["flow_id"], vehicle)
+        assert made["type"] == "create_entry"
+    now = time.time()
+    entry.runtime_data.data["hourly"] = [
+        {"time": now + i * 3600, "temperature_2m": 60} for i in range(5)
+    ]
+    entry.runtime_data.data["past"] = []
+    client = await hass_client()
+    data = await (await client.get("/api/weather_pro/data")).json()
+    assert [v["name"] for v in data["driving"]["vehicles"]] == ["Mine", "Shared"]
+    assert "past" not in data
+
+
+async def test_changing_a_vehicle(hass, sources):
+    """The form starts with what is known, and the new answer is used at once."""
+    entry = hass.config_entries.async_entries("weather_pro")[0]
+    form = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "vehicle"), context={"source": "user"}
+    )
+    await hass.config_entries.subentries.async_configure(
+        form["flow_id"], {"name": "Old", "kind": "car"}
+    )
+    (known,) = entry.subentries
+    form = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "vehicle"), context={"source": "reconfigure", "subentry_id": known}
+    )
+    await hass.config_entries.subentries.async_configure(
+        form["flow_id"], {"name": "New", "kind": "4x4_center"}
+    )
+    assert vehicles_for(hass, entry, None) == [
+        {"id": known, "name": "New", "kind": "4x4_center"}
+    ]

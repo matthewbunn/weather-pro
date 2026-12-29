@@ -29,10 +29,17 @@ CURRENT = (
 )
 HOURLY = (
     "temperature_2m,precipitation_probability,precipitation,weather_code,is_day,"
-    "wind_speed_10m,wind_direction_10m,wind_gusts_10m,apparent_temperature,snowfall"
+    "wind_speed_10m,wind_direction_10m,wind_gusts_10m,apparent_temperature,snowfall,"
+    # What makes a road wet, dry or icy.
+    "dew_point_2m,et0_fao_evapotranspiration,snow_depth,soil_temperature_0cm,visibility"
 )
 # Open-Meteo gives these for the time before each step; the app wants the time after it.
-BEFORE = ("precipitation_probability", "precipitation", "snowfall")
+BEFORE = (
+    "precipitation_probability",
+    "precipitation",
+    "snowfall",
+    "et0_fao_evapotranspiration",
+)
 DAILY = (
     "weather_code,temperature_2m_max,temperature_2m_min,"
     "precipitation_probability_max,precipitation_sum,sunrise,sunset,"
@@ -116,13 +123,16 @@ async def forecast(
         hourly[name] = [*hourly[name][1:], hourly[name][-1]]
     running = raw["current"]["time"] - 3600
     yesterday, *daily = _rows(raw["daily"])
+    hours = _rows(hourly)
     return {
         "tz": raw["timezone"],
         "current": {**raw["current"], "aqi": aqi},
         "minutely": [
             {**step, "time": step["time"] - 900} for step in _rows(raw["minutely_15"])
         ],
-        "hourly": [hour for hour in _rows(hourly) if hour["time"] > running],
+        "hourly": [hour for hour in hours if hour["time"] > running],
+        # A road can still be wet from yesterday.
+        "past": [hour for hour in hours if hour["time"] <= running],
         "yesterday": yesterday,
         "daily": daily,
     }

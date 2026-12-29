@@ -8,7 +8,9 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentryFlow,
     OptionsFlowWithReload,
+    SubentryFlowResult,
 )
 from homeassistant.const import CONF_LATITUDE, CONF_LOCATION, CONF_LONGITUDE, CONF_NAME
 from homeassistant.core import callback
@@ -16,11 +18,14 @@ from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
     LocationSelector,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
 )
 
-from . import house
-from .const import CONF_WATCHED, DOMAIN
+from . import driving, house
+from .const import CONF_KIND, CONF_PERSON, CONF_WATCHED, DOMAIN, VEHICLE
 
 
 class WeatherProConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -31,6 +36,14 @@ class WeatherProConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlowWithReload:
         """Offer the settings."""
         return WeatherProOptionsFlow()
+
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """Offer to add vehicles."""
+        return {VEHICLE: VehicleFlow}
 
     def _form(self, step: str, name: str, lat: float, lon: float) -> ConfigFlowResult:
         place = {CONF_LATITUDE: lat, CONF_LONGITUDE: lon}
@@ -101,4 +114,46 @@ class WeatherProOptionsFlow(OptionsFlowWithReload):
             data_schema=self.add_suggested_values_to_schema(
                 vol.Schema({vol.Optional(CONF_WATCHED): picker}), {CONF_WATCHED: watched}
             ),
+        )
+
+
+class VehicleFlow(ConfigSubentryFlow):
+    """Add or change a vehicle to get driving advice for."""
+
+    _FORM = vol.Schema(
+        {
+            vol.Required(CONF_NAME): TextSelector(),
+            vol.Required(CONF_KIND): SelectSelector(
+                SelectSelectorConfig(
+                    options=list(driving.KINDS),
+                    mode=SelectSelectorMode.LIST,
+                    translation_key=CONF_KIND,
+                )
+            ),
+            vol.Optional(CONF_PERSON): EntitySelector(
+                EntitySelectorConfig(domain="person")
+            ),
+        }
+    )
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Add a vehicle."""
+        if user_input is not None:
+            return self.async_create_entry(title=user_input[CONF_NAME], data=user_input)
+        return self.async_show_form(step_id="user", data_schema=self._FORM)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Change a vehicle."""
+        vehicle = self._get_reconfigure_subentry()
+        if user_input is not None:
+            return self.async_update_and_abort(
+                self._get_entry(), vehicle, title=user_input[CONF_NAME], data=user_input
+            )
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(self._FORM, vehicle.data),
         )
