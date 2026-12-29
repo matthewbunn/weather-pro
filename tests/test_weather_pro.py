@@ -15,7 +15,7 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from custom_components.weather_pro import sources as services
-from custom_components.weather_pro.vehicles import vehicles_for
+from custom_components.weather_pro.vehicles import Garage, vehicles_for
 
 FORECAST = {"tz": "UTC", "current": {}, "minutely": [], "hourly": [], "daily": []}
 
@@ -220,48 +220,51 @@ async def test_the_map_is_read_where_it_is_looked_at(hass, sources, hass_client)
         assert (await look(*wrong))[0] == 400
 
 
-async def test_everybody_sees_their_own_vehicles(hass, sources, hass_client, hass_admin_user):
-    """A vehicle is added in a form, and shown to who drives it."""
-    entry = hass.config_entries.async_entries("weather_pro")[0]
-    hass.states.async_set("person.me", "home", {"user_id": hass_admin_user.id})
-    hass.states.async_set("person.other", "home", {"user_id": "someone"})
-    for vehicle in (
-        {"name": "Mine", "kind": "motorcycle", "person": "person.me"},
-        {"name": "Theirs", "kind": "awd", "person": "person.other"},
-        {"name": "Shared", "kind": "car"},
-    ):
-        form = await hass.config_entries.subentries.async_init(
-            (entry.entry_id, "vehicle"), context={"source": "user"}
-        )
-        made = await hass.config_entries.subentries.async_configure(form["flow_id"], vehicle)
-        assert made["type"] == "create_entry"
+
+async def test_everybody_keeps_their_own_vehicles(
+    hass, sources, hass_client, hass_admin_user, hass_read_only_access_token
+):
+    """Added in the app, by anybody with an account, and seen by nobody else."""
+    data = hass.config_entries.async_entries("weather_pro")[0].runtime_data.data
     now = time.time()
-    entry.runtime_data.data["hourly"] = [
-        {"time": now + i * 3600, "temperature_2m": 60} for i in range(5)
-    ]
-    entry.runtime_data.data["past"] = []
+    data["hourly"] = [{"time": now + i * 3600, "temperature_2m": 60} for i in range(5)]
+    data["past"] = []
+    mine = await hass_client()
+    theirs = await hass_client(hass_read_only_access_token)
+    url = "/api/weather_pro/vehicles"
+
+    async def shown(client):
+        got = await (await client.get("/api/weather_pro/data")).json()
+        assert "past" not in got
+        return [(v["name"], v["kind"]) for v in got["driving"]["vehicles"]]
+
+    assert await shown(mine) == []
+    assert (await mine.post(url, json={"name": " Van ", "kind": "tall"})).status == 200
+    assert (await theirs.post(url, json={"name": "Bike", "kind": "motorcycle"})).status == 200
+    assert await shown(mine) == [("Van", "tall")]
+    assert await shown(theirs) == [("Bike", "motorcycle")]
+
+    known = vehicles_for(hass, None, hass_admin_user.id)[0]["id"]
+    assert (await theirs.post(f"{url}/{known}", json={"name": "X", "kind": "car"})).status == 409
+    assert (await theirs.delete(f"{url}/{known}")).status == 200
+    assert await shown(mine) == [("Van", "tall")]
+    assert (await mine.post(f"{url}/{known}", json={"name": "Car", "kind": "awd"})).status == 200
+    assert await shown(mine) == [("Car", "awd")]
+
+    again = Garage(hass)  # after a restart
+    await again.async_load()
+    assert again.of(hass_admin_user.id) == [{"id": known, "name": "Car", "kind": "awd"}]
+    assert (await mine.delete(f"{url}/{known}")).status == 200
+    assert await shown(mine) == []
+
+
+async def test_wrong_vehicles_are_refused(hass, sources, hass_client, hass_client_no_auth):
+    """No name, an unknown kind, too many, or not signed in."""
     client = await hass_client()
-    data = await (await client.get("/api/weather_pro/data")).json()
-    assert [v["name"] for v in data["driving"]["vehicles"]] == ["Mine", "Shared"]
-    assert "past" not in data
-
-
-async def test_changing_a_vehicle(hass, sources):
-    """The form starts with what is known, and the new answer is used at once."""
-    entry = hass.config_entries.async_entries("weather_pro")[0]
-    form = await hass.config_entries.subentries.async_init(
-        (entry.entry_id, "vehicle"), context={"source": "user"}
-    )
-    await hass.config_entries.subentries.async_configure(
-        form["flow_id"], {"name": "Old", "kind": "car"}
-    )
-    (known,) = entry.subentries
-    form = await hass.config_entries.subentries.async_init(
-        (entry.entry_id, "vehicle"), context={"source": "reconfigure", "subentry_id": known}
-    )
-    await hass.config_entries.subentries.async_configure(
-        form["flow_id"], {"name": "New", "kind": "4x4_center"}
-    )
-    assert vehicles_for(hass, entry, None) == [
-        {"id": known, "name": "New", "kind": "4x4_center"}
-    ]
+    url = "/api/weather_pro/vehicles"
+    good = {"name": "Car", "kind": "car"}
+    for wrong in ({}, {**good, "name": "  "}, {**good, "kind": "boat"}, {**good, "name": "x" * 41}, [1]):
+        assert (await client.post(url, json=wrong)).status == 400
+    assert (await client.post(url, data="nonsense")).status == 400
+    assert [(await client.post(url, json=good)).status for _ in range(11)] == [200] * 10 + [409]
+    assert (await (await hass_client_no_auth()).post(url, json=good)).status == 401

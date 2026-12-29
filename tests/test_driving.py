@@ -36,7 +36,7 @@ def test_a_dry_day_suits_everybody():
     for kind in driving.KINDS:
         found = ask(kind, weather())
         assert (found["level"], found["reasons"]) == (0, [])
-    assert ask("4x4_center", weather())["mode"]["name"] == "H2"
+    assert ask("4x4_center", weather())["mode"]["name"] == "2WD high"
     assert ask("motorcycle", weather())["mode"] is None
 
 
@@ -48,7 +48,7 @@ def test_the_road_stays_wet_after_the_rain():
     assert found["reasons"][0]["words"] == "Road still wet"
     assert found["change"].startswith("Good from about ")
     assert ask("4x4_center", weather(past=[(1, RAIN)]))["mode"]["extra"] == "center unlocked"
-    assert ask("4x4_part", weather(past=[(1, RAIN)]))["mode"]["name"] == "H2"
+    assert ask("4x4_part", weather(past=[(1, RAIN)]))["mode"]["name"] == "2WD high"
     assert ask("motorcycle", weather(past=[(20, RAIN)]))["level"] == 0
 
 
@@ -82,14 +82,14 @@ def test_rain_that_freezes():
     assert ask("car", forecast)["level"] == 2
     truck = ask("4x4_center", forecast)
     assert (truck["level"], truck["reasons"][0]["words"]) == (1, "Ice possible")
-    assert (truck["mode"]["name"], truck["mode"]["extra"]) == ("H4", "lock the center if it slips")
+    assert (truck["mode"]["name"], truck["mode"]["extra"]) == ("4WD high", "lock the center if it slips")
     glaze = weather(ahead=[(0, {**cold, "precipitation": 0.05, "weather_code": 66})])
     assert ask("4x4_center", glaze)["level"] == 2
 
 
 def test_snow():
     snow = {"temperature_2m": 28, "soil_temperature_0cm": 30, "snowfall": 1, "precipitation": 0.1, "weather_code": 73}
-    assert ask("4x4_part", weather(past=[(1, snow)]))["mode"]["name"] == "H4"
+    assert ask("4x4_part", weather(past=[(1, snow)]))["mode"]["name"] == "4WD high"
     assert ask("awd", weather(past=[(1, snow)]))["level"] == 1
     deep = weather(past=[(i, {**snow, "snowfall": 3}) for i in (1, 2, 3)])
     assert ask("4x4_center", deep)["reasons"][0]["words"] == "Deep snow"
@@ -100,6 +100,7 @@ def test_wind(gust, bike, truck):
     forecast = weather(wind_gusts_10m=gust)
     assert ask("motorcycle", forecast)["level"] == bike
     assert ask("4x4_center", forecast)["level"] == truck
+    assert ask("tall", forecast)["level"] == bike
 
 
 @pytest.mark.parametrize(("event", "bike", "car"), [

@@ -32,7 +32,8 @@ CAR = "car"
 AWD = "awd"
 PART_TIME = "4x4_part"
 CENTER = "4x4_center"
-KINDS = (MOTORCYCLE, CAR, AWD, PART_TIME, CENTER)
+TALL = "tall"  # vans, campers and anything with a trailer
+KINDS = (MOTORCYCLE, CAR, AWD, PART_TIME, CENTER, TALL)
 
 VERDICTS = {
     True: ("Good to ride", "Ride with care", "Leave it parked"),
@@ -244,11 +245,13 @@ def reasons(kind: str, h: Hour, alerts: list[dict[str, Any]]) -> list[Reason]:
         tip = "Pack rain gear, or stay close to home."
         add(CARE, "chance", f"{round(h.chance)}% chance of rain", tip)
 
-    windy, wild = (25, 40) if bike else (46, 58)
+    windy, wild = {MOTORCYCLE: (25, 40), TALL: (30, 46)}.get(kind, (46, 58))
     if h.gust >= wild:
         tip = (
             "They can push you out of your lane."
             if bike
+            else "They can tip or push a tall vehicle."
+            if kind == TALL
             else "Trees and power lines can come down."
         )
         add(NO, "wind", h.gust_words, tip)
@@ -277,36 +280,39 @@ def reasons(kind: str, h: Hour, alerts: list[dict[str, Any]]) -> list[Reason]:
 
 
 def mode(kind: str, h: Hour) -> dict[str, str] | None:
-    """Return the 4WD mode that suits the road. Rear-wheel drive is the usual one."""
+    """Return the mode of a 4x4 that suits the road. 2WD is the usual one."""
     if kind not in (PART_TIME, CENTER):
         return None
     if h.road in ("snow", "ice", "glaze"):
         if kind == CENTER:
             return {
-                "name": "H4",
+                "name": "4WD high",
                 "extra": "lock the center if it slips",
                 "tip": "Unlock the center on clear pavement, or it can damage the drivetrain.",
             }
         return {
-            "name": "H4",
+            "name": "4WD high",
             "extra": "while it is slippery",
-            "tip": "Back to H2 on clear road. This system binds on dry pavement.",
+            "tip": "Back to 2WD on clear road. This system binds on dry pavement.",
         }
     if h.road in ("wet", "frost") or h.near_ice:
         if kind == CENTER:
             return {
-                "name": "H4",
+                "name": "4WD high",
                 "extra": "center unlocked",
-                "tip": "Steadier than rear-wheel drive on a slick road. If you stay in H2, go"
+                "tip": "Steadier than 2WD on a slick road. If you stay in 2WD, go"
                 " easy on the gas in turns: the back can step out.",
             }
         return {
-            "name": "H2",
+            "name": "2WD high",
             "extra": "easy on the gas",
-            "tip": "The back can step out in turns. Use H4 only where it is slippery all the"
-            " way.",
+            "tip": "The back can step out in turns. Use 4WD only where it is slippery"
+            " all the way.",
         }
-    return {"name": "H2", "extra": "", "tip": "Rear-wheel drive is fine on this road."}
+    tip = "Two-wheel drive is fine on this road."
+    if kind == CENTER:
+        tip += " So is 4WD, as long as the center is unlocked."
+    return {"name": "2WD high", "extra": "", "tip": tip}
 
 
 ROADS = {

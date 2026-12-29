@@ -34,7 +34,7 @@ class WeatherProPanel extends HTMLElement {
   set hass(hass) {
     const first = !this.#hass;
     this.#hass = hass;
-    if (first) this.#app.get = (path) => this.#hass.callApi('GET', path);
+    if (first) this.#app.get = (path, method = 'GET', body) => this.#hass.callApi(method, path, body);
     this.#placeHeader();
   }
 
