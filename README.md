@@ -6,6 +6,7 @@
 
 ![The desktop: radar at the top left, 48 hours below it, and the current weather and eight days on the right](docs/desktop.png)
 
+- **Follows you:** everybody gets the weather, alerts and driving advice for where they are
 - **Real radar** you can play back, and a forecast radar for the next 6 hours, with wind, temperature and nearby cities on top
 - **Snow and ice in inches**, day by day, from the National Weather Service
 - **The next two hours of rain** as a chart, and the day in one line
@@ -34,25 +35,33 @@ On a computer, open Weather Pro from the same menu, or open your Home Assistant 
 
 Opening without a signal only works when that address starts with `https://`. Over `http://` everything else works.
 
-## Alerts on your phone
+## The weather where you are
 
-Weather Pro does not send notifications itself. It fires the event `weather_pro_new_alert` once for each new alert, so Home Assistant can. Tapping this one opens that exact alert:
+Everybody who signs in gets the weather, alerts and advice for where **they** are, not only for the home. It uses the location that the Home Assistant app on their phone already shares:
 
-```yaml
-triggers:
-  - trigger: event
-    event_type: weather_pro_new_alert
-actions:
-  - action: notify.mobile_app_your_phone
-    data:
-      title: "{{ trigger.event.data.event }}"
-      message: "{{ trigger.event.data.headline }}"
-      data:
-        url: "{{ trigger.event.data.url }}"
-        tag: "{{ trigger.event.data.id }}"
-```
+1. On the phone: **Settings > Companion app > Location**, and allow it always.
+2. In Home Assistant: **Settings > People**, open the person, link their user, and pick their phone under the devices that track them.
 
-The event also carries `severity` and `official_url`.
+Within about a mile of home you see the home. Without a location you see the home too. When the phone has been out of touch for a while, the app says how long ago it was there.
+
+## Notifications for everybody
+
+Weather Pro finds out what each person should know where they are. Two ready-made automations send it to their own phones. Add them under **Settings > Automations & scenes > Blueprints > Import blueprint**:
+
+| Automation | Address to import |
+|---|---|
+| Alerts, storms, rain, and driving that got worse | `https://github.com/matthewbunn/weather-pro/blob/main/blueprints/automation/weather_pro/notices.yaml` |
+| Morning briefing, or an umbrella reminder | `https://github.com/matthewbunn/weather-pro/blob/main/blueprints/automation/weather_pro/briefing.yaml` |
+
+Severe and extreme alerts are loud, also on a silent phone. The rest makes a normal sound, and everything but alerts waits while it is night.
+
+<details><summary>For your own automations</summary>
+
+- Event `weather_pro_notice`: one for each person and thing. It carries `kind` (`alert`, `storm`, `rain_start`, `rain_stop` or `driving`), `person`, `phones` (the notify actions), `title`, `message`, `level` (2 is the worst), `place`, `home`, `url` and `tag`. Alerts also have `severity` and `official_url`.
+- Action `weather_pro.briefing`: returns `people`, with the numbers and a text for each.
+- Event `weather_pro_new_alert`: each new alert for the home, wherever everybody is. It carries `id`, `event`, `severity`, `headline`, `url` and `official_url`.
+
+</details>
 
 ## Open windows and rain
 
@@ -67,7 +76,7 @@ For a notification, use the event `weather_pro_open_in_rain`. It carries `names`
 - Snow totals are official for about the next three days. After that, and outside the United States, they come from the forecast model, which does not give ice.
 - Wind, temperature and cities follow the map wherever you move it. A very busy day of moving around can use up the free service's share for the map; the forecast itself keeps going.
 - Radar covers the contiguous United States, alerts all of the United States. The forecast works everywhere.
-- **Privacy:** the place is rounded to about half a mile before it is sent to the weather services. The map pictures are loaded by your phone, so those servers see roughly which area you look at. Your weather is only shown after signing in to Home Assistant.
+- **Privacy:** nobody sees somebody else's place in the app. Notifications name the place, and whoever manages Home Assistant can see those. Each place is rounded to about half a mile before it is sent to the weather services. The map pictures are loaded by your phone, so those servers see roughly which area you look at. Your weather is only shown after signing in to Home Assistant.
 
 ## Where it comes from
 

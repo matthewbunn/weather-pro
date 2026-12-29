@@ -1,6 +1,7 @@
 {
   "domain": "weather_pro",
   "name": "Weather Pro",
+  "after_dependencies": ["mobile_app", "person"],
   "codeowners": ["@matthewbunn"],
   "config_flow": true,
   "dependencies": ["frontend", "http", "panel_custom"],

@@ -123,7 +123,7 @@ async def test_open_windows_are_told_once_before_rain(hass, sources, hass_client
     coordinator = hass.config_entries.async_entries("weather_pro")[0].runtime_data
     for minutes, count in ((120, 0), (20, 1), (15, 1)):
         forecast.return_value = wet(minutes)
-        coordinator._forecast_at = 0
+        coordinator._readings[0].forecast_at = 0
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert len(told) == count
@@ -143,7 +143,7 @@ async def test_picking_what_to_watch(hass, sources):
     await hass.config_entries.options.async_configure(form["flow_id"], {})
     await hass.async_block_till_done()
     assert entry.options == {"watched": []}
-    entry.runtime_data._forecast = wet(5)
+    entry.runtime_data._readings[0].forecast = wet(5)
     assert entry.runtime_data.house() is None
 
 

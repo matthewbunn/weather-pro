@@ -50,7 +50,7 @@ export class WeatherMap {
   run = null; // when the forecast radar was started, in seconds
   #time; #box; #map; #onChange; #getGrid; #place; #metric;
   #frames = new Map(); #grid = null; #gridAt = 0; #gridAsk = null; #short = false; #settle = 0;
-  #temp; #wind; #particles = []; #frameAsk = 0; #timer = 0; #cities; #loading = false;
+  #marker = null; #temp; #wind; #particles = []; #frameAsk = 0; #timer = 0; #cities; #loading = false;
 
   constructor(box, { place, metric, run, time, getGrid, onChange }) {
     this.#box = box;
@@ -68,7 +68,7 @@ export class WeatherMap {
     this.#map = L.map(this.#box, { zoomControl: false, attributionControl: false, minZoom: 4, maxZoom: 13 })
       .setView([this.#place.lat, this.#place.lon], 8);
     L.tileLayer(SATELLITE, { maxZoom: 13, className: 'satellite' }).addTo(this.#map);
-    L.marker([this.#place.lat, this.#place.lon], {
+    this.#marker = L.marker([this.#place.lat, this.#place.lon], {
       icon: L.divIcon({ className: 'home', iconSize: [14, 14] }), interactive: false, keyboard: false,
     }).addTo(this.#map);
     this.#cities = L.layerGroup().addTo(this.#map);
@@ -99,6 +99,18 @@ export class WeatherMap {
   resize() { this.#map?.invalidateSize({ animate: false }); }
   zoom(step) { this.#map?.setZoom(this.#map.getZoom() + step); }
   home() { this.#map?.setView([this.#place.lat, this.#place.lon], 8); }
+
+  /** Moves the dot along with the person, and the map too when it was still looking at them. */
+  set place(place) {
+    const [from, to] = [this.#place, place];
+    if (from.lat === to.lat && from.lon === to.lon) return;
+    this.#place = to;
+    if (!this.#map) return;
+    this.#marker.setLatLng([to.lat, to.lon]);
+    const spot = this.#map.latLngToContainerPoint([from.lat, from.lon]);
+    const { x, y } = this.#map.getSize();
+    if (Math.abs(spot.x - x / 2) < x / 4 && Math.abs(spot.y - y / 2) < y / 4) this.#map.panTo([to.lat, to.lon]);
+  }
 
   /** Newest radar and layers, while somebody looks. */
   refresh() {

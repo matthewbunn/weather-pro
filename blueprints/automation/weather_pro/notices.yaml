@@ -1,0 +1,86 @@
+blueprint:
+  name: Weather Pro notifications
+  description: >-
+    Sends everybody what matters where they are now, to their own phone. Official
+    warnings that are severe or extreme are loud, also on a silent phone.
+  domain: automation
+  author: matthewbunn
+  source_url: https://github.com/matthewbunn/weather-pro/blob/main/blueprints/automation/weather_pro/notices.yaml
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    people:
+      name: Who gets them
+      description: Leave it empty for everybody.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: person
+    kinds:
+      name: What to send
+      default: [alert, storm, rain_start, rain_stop, driving]
+      selector:
+        select:
+          multiple: true
+          options:
+            - { value: alert, label: Official weather alerts }
+            - { value: storm, label: Thunderstorms within two hours }
+            - { value: rain_start, label: Rain or snow within half an hour }
+            - { value: rain_stop, label: Dry again }
+            - { value: driving, label: Driving got worse for a vehicle }
+    quiet_from:
+      name: Quiet from
+      description: Between these times only official alerts are sent.
+      default: "22:00:00"
+      selector:
+        time:
+    quiet_to:
+      name: Quiet until
+      default: "06:30:00"
+      selector:
+        time:
+triggers:
+  - trigger: event
+    event_type: weather_pro_notice
+variables:
+  people: !input people
+  kinds: !input kinds
+  notice: "{{ trigger.event.data }}"
+  loud: "{{ notice.kind == 'alert' and notice.level == 2 }}"
+conditions:
+  - "{{ not people or notice.person in people }}"
+  - "{{ notice.kind in kinds }}"
+  - or:
+      - "{{ notice.kind == 'alert' }}"
+      - condition: time
+        after: !input quiet_to
+        before: !input quiet_from
+actions:
+  - repeat:
+      for_each: "{{ notice.phones }}"
+      sequence:
+        - action: "{{ repeat.item }}"
+          continue_on_error: true
+          data:
+            title: "{{ notice.title }}"
+            message: "{{ notice.message }}\n{{ notice.place }}"
+            data:
+              group: weather
+              tag: "{{ notice.tag | md5 }}"
+              url: "{{ notice.url }}"
+              clickAction: "{{ notice.url }}"
+              ttl: 0
+              priority: high
+              push:
+                interruption-level: "{{ 'critical' if loud else 'time-sensitive' if notice.kind != 'alert' else 'active' }}"
+                sound:
+                  name: default
+                  critical: "{{ 1 if loud else 0 }}"
+                  volume: 0.7
+              actions: >-
+                {{ [{'action': 'URI', 'title': 'Official NWS page', 'uri': notice.official_url}]
+                   if notice.official_url is defined else [] }}
+mode: queued
+max: 30

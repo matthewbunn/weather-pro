@@ -76,5 +76,11 @@
         "4x4_center": "4x4 with H2, H4, L4 and a center lock"
       }
     }
+  },
+  "services": {
+    "briefing": {
+      "name": "Briefing for each person",
+      "description": "Returns the weather where each person is now, with texts ready for a notification and the actions that reach their phones."
+    }
   }
 }

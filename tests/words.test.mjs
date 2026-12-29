@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  alertParts, clocks, compass, dayLine, dayParts, escape, houseWords, iceWords, rainBars, snowDays, snowWords, soonWords, until,
+  alertParts, clocks, compass, dayLine, dayParts, escape, houseWords, seenWords, iceWords, rainBars, snowDays, snowWords, soonWords, until,
 } from '../custom_components/weather_pro/frontend/words.js';
 
 const clock = clocks('America/New_York');
@@ -99,4 +99,12 @@ test('two hours of rain', () => {
 test('what stands open', () => {
   assert.deepEqual(houseWords({ wet_in: 21, open: ['Kitchen window'] }), { when: 'Rain in about 20 min', what: 'Kitchen window is open' });
   assert.equal(houseWords({ wet_in: 0, open: ['A', 'B'] }).what, '2 are open: A, B');
+});
+
+test('an old place says how old it is, home does not', () => {
+  assert.equal(seenWords({ home: true, seen: 0 }, 1e6), null);
+  assert.equal(seenWords({ home: false, seen: 1000 }, 1600), null);
+  assert.deepEqual(seenWords({ home: false, seen: 1000 }, 1000 + 2700), { text: '45 min', old: false });
+  assert.deepEqual(seenWords({ home: false, seen: 1000 }, 1000 + 5 * 3600), { text: '5 hours', old: true });
+  assert.equal(houseWords({ wet_in: 0, open: ['A'] }, 'Rain', false).when, 'At home: rain or snow now');
 });

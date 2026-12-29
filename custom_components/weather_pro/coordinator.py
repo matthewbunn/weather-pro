@@ -9,37 +9,44 @@ from pathlib import Path
 import time
 from typing import Any
 
-import aiohttp
-
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, CONF_NAME
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.location import distance
 from homeassistant.util.unit_system import METRIC_SYSTEM
 
-from . import house, sources
+from . import driving, house, notices, people, sources
 from .const import (
     CONF_WATCHED,
     DOMAIN,
     EVENT_NEW_ALERT,
+    EVENT_NOTICE,
     EVENT_OPEN_IN_RAIN,
     PANEL_PATH,
 )
+from .people import Spot
+from .reading import FAILURES, Reading
+from .vehicles import vehicles_for
 
 _LOGGER = logging.getLogger(__name__)
 
+HOME = "home"
 ALERTS_EVERY = timedelta(minutes=2)
-FORECAST_SECONDS = 600
 GRID_SECONDS = 1800
 EXTRA_SECONDS = 900
 RETRY_SECONDS = 120
 # Open-Meteo gives 10,000 places a day and 600 a minute for free. The forecast comes first.
-PLACES_A_DAY = 8000
+PLACES_A_DAY = 6000
 PLACES_A_MINUTE = 500
 KEPT_AREAS = 12
-FAILURES = (aiohttp.ClientError, TimeoutError, KeyError, ValueError, TypeError)
+# People this close together, in meters, share a forecast. Alerts are read for the exact place.
+SHARED = 5000
+KEPT_READINGS_SECONDS = 3600
+# The same bad news about driving is not told again within this time.
+DRIVING_SECONDS = 3 * 3600
 
 type WeatherProConfigEntry = ConfigEntry[WeatherProCoordinator]
 
@@ -62,12 +69,15 @@ class WeatherProCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._lat: float = entry.data[CONF_LATITUDE]
         self._lon: float = entry.data[CONF_LONGITUDE]
         self._metric = hass.config.units is METRIC_SYSTEM
-        self._forecast: dict[str, Any] | None = None
-        self._forecast_at = 0.0
-        # Snow totals and forecast radar: the rest shows without them.
-        self._extra: dict[str, Any] = {"snow": None, "radar_run": None}
+        self._home = Spot(entry.data[CONF_NAME], self._lat, self._lon, True)
+        self._readings = [Reading(self._lat, self._lon)]
+        self._radar_run: int | None = None
         self._extra_at = 0.0
-        self._snow_address: str | None = None
+        # The weather of each person, by entity.
+        self._people: dict[str, dict[str, Any]] = {}
+        self._spots: dict[str, Spot] = {}
+        self._before: dict[str, dict[str, Any]] = {}
+        self._drive_told: dict[str, float] = {}
         self._told_open: set[str] = set()
         # What the map's layers were read for: the area, when, and the answer.
         self._areas: deque[tuple[sources.Area, float, dict[str, Any]]] = deque(
@@ -75,84 +85,197 @@ class WeatherProCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._home_tried = 0.0
         self._places: deque[tuple[float, int]] = deque()
-        self._cities: list[list] | None = None
+        self._cities: list[list] = []
         self._grid_lock = asyncio.Lock()
-        self._store: Store[list[str]] = Store(hass, 1, f"{DOMAIN}.seen_alerts")
-        # None until the first alerts were ever read: those are not news.
-        self._seen: list[str] | None = None
+        self._store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.people")
+        self._old_store: Store[list[str]] = Store(hass, 1, f"{DOMAIN}.seen_alerts")
+        # Which alerts were told, to each person and for the home. Somebody who is not
+        # here yet gets no news: what is active then is old.
+        self._seen: dict[str, list[str]] = {}
+        # Where each phone was and when it said so. After a restart Home Assistant
+        # remembers the place, but not how old it is.
+        self._places_seen: dict[str, list[float]] = {}
+        self._restored: dict[str, float] = {}
 
-    async def async_load_seen(self) -> None:
+    async def async_load(self) -> None:
         """Remember which alerts were told, also across a restart."""
-        self._seen = await self._store.async_load()
+        self._cities = await self.hass.async_add_executor_job(_load_cities)
+        if kept := await self._store.async_load():
+            self._seen = kept["seen"]
+            self._places_seen = kept["places"]
+        elif (old := await self._old_store.async_load()) is not None:
+            # From before each person had their own.
+            everybody = [state.entity_id for state in people.persons(self.hass)]
+            self._seen = {who: list(old) for who in (HOME, *everybody)}
+
+    def _save(self) -> None:
+        self._store.async_delay_save(
+            lambda: {"seen": self._seen, "places": self._places_seen}, 10
+        )
+
+    def _find_people(self) -> dict[str, Spot]:
+        """Return where everybody is."""
+        found = {}
+        for person in people.persons(self.hass):
+            who = person.entity_id
+            place = people.where(self.hass, person)
+            if place:
+                lat, lon, told = place
+                kept = self._places_seen.get(who)
+                if who not in self._restored:
+                    same = kept is not None and kept[:2] == [lat, lon]
+                    self._restored[who] = told if same else 0
+                if kept and self._restored[who] == told:
+                    told = kept[2]
+                if [lat, lon, told] != kept:
+                    self._places_seen[who] = [lat, lon, told]
+                    self._save()
+                place = lat, lon, told
+            found[who] = people.spot_of(person, place, self._home, self._cities)
+        return found
+
+    @callback
+    def async_person_changed(self, event: Event[EventStateChangedData]) -> None:
+        """Read the weather anew for somebody who went somewhere."""
+        person = event.data["new_state"]
+        old = person and self._spots.get(person.entity_id)
+        found = person and people.where(self.hass, person)
+        if not old or not found:
+            return
+        if (distance(found[0], found[1], old.lat, old.lon) or 0) > people.AT_HOME:
+            self.hass.async_create_task(self.async_request_refresh())
+
+    def _reading(self, spot: Spot, now: float) -> Reading:
+        """Return the forecast to use for a place, a new one when nobody was near."""
+        near = [(distance(spot.lat, spot.lon, r.lat, r.lon) or 0, r) for r in self._readings]
+        far, best = min(near, key=lambda one: one[0])
+        if far > SHARED:
+            best = Reading(spot.lat, spot.lon)
+            self._readings.append(best)
+        best.used = now
+        return best
 
     async def _async_update_data(self) -> dict[str, Any]:
-        """Read what is due. Old weather stays when a service is down."""
-        old = self.data or {}
+        """Read what is due, for home and for everybody. Old weather stays when a service is down."""
         now = time.time()
-        if now - self._forecast_at >= FORECAST_SECONDS:
-            try:
-                self._forecast = await sources.forecast(
-                    self._session, self._lat, self._lon, self._metric
-                )
-                self._forecast_at = now
-            except FAILURES as err:
-                if self._forecast is None:
-                    raise UpdateFailed(f"No forecast: {err}") from err
-                _LOGGER.debug("The forecast did not answer: %s", err)
-        if now - self._extra_at >= EXTRA_SECONDS:
-            self._extra_at = now
-            await self._read_extra()
+        home = self._readings[0]
+        spots = self._spots = self._find_people()
+        readings = {who: self._reading(spot, now) for who, spot in spots.items()}
+        self._readings = [
+            r for r in self._readings if r is home or now - r.used < KEPT_READINGS_SECONDS
+        ]
+        wanted = [r for r in self._readings if r is home or r.used == now]
+        points = {_point(spot): spot for spot in (self._home, *spots.values())}
+        run, answers, *_ = await asyncio.gather(
+            self._read_radar_run(now),
+            asyncio.gather(*(self._read_alerts(spot) for spot in points.values())),
+            *(r.refresh(self._session, self._metric, now) for r in wanted),
+        )
+        if run:
+            self._radar_run = run
+        if home.forecast is None:
+            raise UpdateFailed("No forecast")
+        alerts = dict(zip(points, answers, strict=True))
         self._tell_open()
-        alerts_ok = True
+        data = self._data(self._home, home, alerts, self.data, now)
+        self._tell_home(alerts[_point(self._home)])
+        for who, spot in spots.items():
+            reading = readings[who]
+            if reading.forecast is None:
+                # Just arrived, and the service is down: the last place, which says its name.
+                self._people.setdefault(who, data)
+                continue
+            mine = self._data(spot, reading, alerts, self._people.get(who), now)
+            self._people[who] = mine
+            if spot.known and self.hass.is_running:
+                self._tell_person(who, spot, mine, alerts[_point(spot)])
+        for gone in self._people.keys() - spots.keys():
+            del self._people[gone]
+        return data
+
+    async def _read_radar_run(self, now: float) -> int | None:
+        if now - self._extra_at < EXTRA_SECONDS:
+            return None
+        self._extra_at = now
         try:
-            alerts = await sources.alerts(self._session, self._lat, self._lon)
-            self._tell(alerts)
+            return await sources.radar_run(self._session)
+        except FAILURES as err:
+            _LOGGER.debug("No radar run: %s", err)
+            return None
+
+    async def _read_alerts(self, spot: Spot) -> list[dict[str, Any]] | None:
+        try:
+            return await sources.alerts(self._session, spot.lat, spot.lon)
         except FAILURES as err:
             _LOGGER.debug("The alerts did not answer: %s", err)
-            alerts_ok = False
-            alerts = [a for a in old.get("alerts", []) if (a["ends"] or now) >= now]
+            return None
+
+    def _data(
+        self,
+        spot: Spot,
+        reading: Reading,
+        answers: dict[tuple[float, float], list[dict[str, Any]] | None],
+        old: dict[str, Any] | None,
+        now: float,
+    ) -> dict[str, Any]:
+        """Put together what the app shows for one place."""
+        alerts = answers[_point(spot)]
+        alerts_ok = alerts is not None
+        if alerts is None:
+            alerts = [
+                a for a in (old or {}).get("alerts", []) if (a["ends"] or now) >= now
+            ]
         return {
-            "place": {
-                "name": self.config_entry.data[CONF_NAME],
-                "lat": self._lat,
-                "lon": self._lon,
-            },
+            "place": people.as_dict(spot),
             "metric": self._metric,
-            "updated": int(self._forecast_at),
+            "updated": int(reading.forecast_at),
             "alerts": alerts,
             "alerts_ok": alerts_ok,
-            **self._extra,
-            **self._forecast,
+            "snow": reading.snow,
+            "radar_run": self._radar_run,
+            **reading.forecast,
         }
 
-    async def _read_extra(self) -> None:
-        """Read what is nice to have, each on its own, and keep the old when one fails."""
+    def for_user(self, user_id: str | None) -> dict[str, Any]:
+        """Return the weather where this user is, or at home, with their vehicles."""
+        who = people.person_of(self.hass, user_id)
+        return self._with_driving(self._people.get(who, self.data), user_id)
 
-        async def read_snow() -> dict[str, Any] | None:
-            if self._snow_address is None:
-                self._snow_address = await sources.snow_address(
-                    self._session, self._lat, self._lon
-                )
-            if self._snow_address is None:
-                return None
-            return await sources.snow(self._session, self._snow_address, self._metric)
-
-        answers = await asyncio.gather(
-            read_snow(), sources.radar_run(self._session), return_exceptions=True
+    def _with_driving(self, data: dict[str, Any], user_id: str | None) -> dict[str, Any]:
+        vehicles = vehicles_for(self.hass, self.config_entry, user_id)
+        advice = driving.report(
+            data, data["alerts"], vehicles, data["metric"], time.time()
         )
-        for name, answer in zip(("snow", "radar_run"), answers, strict=True):
-            if isinstance(answer, FAILURES):
-                _LOGGER.debug("No %s: %s", name, answer)
-            elif isinstance(answer, BaseException):
-                raise answer
-            else:
-                self._extra[name] = answer
+        return {**data, "driving": advice}
+
+    def briefings(self) -> list[dict[str, Any]]:
+        """Return the weather of each person in words, for notifications at a fixed time."""
+        now = time.time()
+        found = []
+        for person in people.persons(self.hass):
+            spot = self._spots.get(person.entity_id)
+            data = self._people.get(person.entity_id)
+            if not spot or not spot.known or not data or not data["daily"]:
+                continue
+            mine = self._with_driving(data, person.attributes.get("user_id"))
+            found.append(
+                {
+                    "person": person.entity_id,
+                    "phones": people.phones(self.hass, person),
+                    "place": notices.place_words(spot, now),
+                    "home": spot.home,
+                    "url": f"/{PANEL_PATH}",
+                    **notices.briefing(mine),
+                }
+            )
+        return found
 
     def house(self) -> dict[str, Any] | None:
         """Return what stands open while it is wet or about to be, or None."""
-        if not self._forecast:
+        forecast = self._readings[0].forecast
+        if not forecast:
             return None
-        wet = house.wet_in(self._forecast["minutely"], self._metric)
+        wet = house.wet_in(forecast["minutely"], self._metric)
         if wet is None:
             return None
         chosen = self.config_entry.options.get(CONF_WATCHED)
@@ -176,21 +299,24 @@ class WeatherProCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 },
             )
 
-    def _tell(self, alerts: list[dict[str, Any]]) -> None:
-        """Fire an event for each new alert. A new wording of an old one is not new."""
-        first_time = self._seen is None
-        seen = self._seen or []
+    def _new_alerts(self, who: str, alerts: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+        """Return what was not told yet. A new wording of an old alert is not new."""
+        if alerts is None:
+            return []
+        first_time = who not in self._seen
+        seen = self._seen.get(who, [])
         new = [
             a for a in alerts if a["id"] not in seen and not set(a["replaces"]) & set(seen)
         ]
         fresh = [a["id"] for a in alerts if a["id"] not in seen]
-        if not fresh and not first_time:
-            return
-        self._seen = (seen + fresh)[-200:]
-        self._store.async_delay_save(lambda: self._seen, 1)
-        if first_time:
-            return
-        for alert in new:
+        if fresh or first_time:
+            self._seen[who] = (seen + fresh)[-200:]
+            self._save()
+        return [] if first_time else new
+
+    def _tell_home(self, alerts: list[dict[str, Any]] | None) -> None:
+        """Fire an event for each new alert at home, wherever everybody is."""
+        for alert in self._new_alerts(HOME, alerts):
             self.hass.bus.async_fire(
                 EVENT_NEW_ALERT,
                 {
@@ -203,14 +329,56 @@ class WeatherProCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 },
             )
 
+    def _tell_person(
+        self, who: str, spot: Spot, data: dict[str, Any], alerts: list[dict[str, Any]] | None
+    ) -> None:
+        """Fire an event for each thing this person should know about where they are."""
+        now = time.time()
+        person = self.hass.states.get(who)
+        found = [
+            {
+                "kind": "alert",
+                "title": alert["event"],
+                "message": alert["headline"] or alert["event"],
+                "level": 2 if alert["severity"] in ("Severe", "Extreme") else 1,
+                "severity": alert["severity"],
+                "url": f"/{PANEL_PATH}/alert/{alert['id']}",
+                "official_url": alert["url"],
+                "tag": alert["id"],
+            }
+            for alert in self._new_alerts(who, alerts)
+        ]
+        mine = self._with_driving(data, person.attributes.get("user_id"))
+        before, after = self._before.get(who), notices.state(mine)
+        self._before[who] = after
+        # Only official alerts are worth sending to somebody who may be long gone.
+        if before and not notices.is_old(spot, now):
+            for notice in notices.changes(mine, before, after):
+                if notice["kind"] == "driving":
+                    if now - self._drive_told.get(who, 0) < DRIVING_SECONDS:
+                        continue
+                    self._drive_told[who] = now
+                found.append(notice)
+        for notice in found:
+            self.hass.bus.async_fire(
+                EVENT_NOTICE,
+                {
+                    "url": f"/{PANEL_PATH}",
+                    "tag": f"weather-pro-{notice['kind']}",
+                    **notice,
+                    "person": who,
+                    "phones": people.phones(self.hass, person),
+                    "place": notices.place_words(spot, now),
+                    "home": spot.home,
+                },
+            )
+
     async def async_grid(self, view: sources.Box | None) -> dict[str, Any] | None:
         """Return wind and temperature for what the map shows, or for around the home.
 
         None when it can't be read now. Nothing is read when nobody looks.
         """
         async with self._grid_lock:
-            if self._cities is None:
-                self._cities = await self.hass.async_add_executor_job(_load_cities)
             home = sources.home_area(self._lat, self._lon, self._cities)
             if view is None or home.box.covers(view):
                 view = home.box
@@ -252,6 +420,11 @@ class WeatherProCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
         self._places.append((now, area.cost))
         return True
+
+
+def _point(spot: Spot) -> tuple[float, float]:
+    """Places that round to the same point get the same alerts."""
+    return round(spot.lat, 2), round(spot.lon, 2)
 
 
 def _load_cities() -> list[list]:
