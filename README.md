@@ -12,6 +12,7 @@
 - **The next two hours of rain** as a chart, and the day in one line
 - **Windows open and rain coming?** It says so
 - **Can I take the motorcycle?** Advice for each of your vehicles, also when the rain is over but the road is still wet
+- **What to take to work?** Your commute there and back, the week ahead for each vehicle, and tips such as low tires or ice on the windshield
 - **Every National Weather Service alert** on its own page, with what to do and the official text
 - **Chart, hourly and 8 days**, in the time zone of the place. Tap a day to open it
 - **Fits the screen:** a draggable sheet on a phone, everything at once on a desktop
@@ -76,6 +77,10 @@ Tap **Driving** at the bottom of the app, then **Add a vehicle**: a car, a 4x4, 
 
 Each vehicle gets a verdict, the reason, and a bar for each hour. A 4x4 also gets the mode to drive in. The app works out how wet the road is from the last day of rain, and how fast sun, wind and traffic dry it. Ice, frost, snow, gusts, fog, lightning, cold and official alerts count too.
 
+**Commute:** tap **Set your commute** and pick the days, the times and how long it takes. If you work in another town, pick the city or a zone of your Home Assistant, and the weather there counts too. The trip always starts at the home of this Home Assistant. You see which vehicle suits the way there *and* back, how much extra time to allow, and if leaving up to an hour earlier or later is better. The morning briefing includes it.
+
+**Week ahead and tips:** a mark for each day and vehicle, the best day to ride, and up to four tips that fit the weather that comes.
+
 **It is worked out, not measured.** It can't see a puddle, a shaded bridge or salt on the road. Look before you go. The 4x4 modes are general advice, based on Toyota's 4Runner manuals. Your own manual comes first.
 
 ## Good to know
@@ -85,11 +90,13 @@ Each vehicle gets a verdict, the reason, and a bar for each hour. A 4x4 also get
 - Snow totals are official for about the next three days. After that, and outside the United States, they come from the forecast model, which does not give ice.
 - Wind, temperature and cities follow the map wherever you move it. A very busy day of moving around can use up the free service's share for the map; the forecast itself keeps going.
 - Radar covers the contiguous United States, alerts all of the United States. The forecast works everywhere.
-- **Privacy:** nobody sees somebody else's place in the app. Notifications name the place, and whoever manages Home Assistant can see those. Each place is rounded to about half a mile before it is sent to the weather services. The map pictures are loaded by your phone, so those servers see roughly which area you look at. Your weather is only shown after signing in to Home Assistant.
+- **Privacy:** nobody sees somebody else's place or commute in the app. Notifications name the place, and whoever manages Home Assistant can see those. Each place is rounded to about half a mile before it is sent to the weather services. The map pictures are loaded by your phone, so those servers see roughly which area you look at. Your weather is only shown after signing in to Home Assistant.
 
 ## Where it comes from
 
 Forecast and air quality: [Open-Meteo](https://open-meteo.com) (CC BY 4.0, free for non-commercial use). Alerts: [National Weather Service](https://www.weather.gov). Radar: NEXRAD by the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu), which also draws the forecast radar from NOAA's HRRR model. Snow and ice: National Weather Service. Satellite picture: Esri, Maxar, Earthstar Geographics. City names: [GeoNames](https://www.geonames.org) (CC BY 4.0). Map: [Leaflet](https://leafletjs.com) (BSD-2-Clause). Icons: [Material Design Icons](https://pictogrammers.com) (Apache 2.0).
+
+Extra travel time: [Federal Highway Administration](https://ops.fhwa.dot.gov/publications/weatherempirical/sect2.htm). Tires, batteries and winter washing: [AAA](https://cluballiance.aaa.com/the-extra-mile/advice/car/how-temperature-changes-affect-your-tire-pressure).
 
 Road drying: after [RoadSurf](https://gmd.copernicus.org/articles/17/4837/2024/) by the Finnish Meteorological Institute.
 

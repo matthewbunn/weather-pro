@@ -30,6 +30,9 @@ const KINDS = {
 };
 const ride = (kind) => icon((KINDS[kind] ?? KINDS.car)[0]);
 const LEVELS = ['good', 'care', 'no'];
+const VERDICTS = ['Good', 'Care', 'Don’t'];
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const WAYS = { out: ['briefcase', 'To work'], back: ['home', 'Way home'] };
 
 const HINT = matchMedia('(hover: hover)').matches ? 'Point at the chart to read it' : 'Touch the chart to read it';
 const tile = (name, value, more = '') => `<div class="tile"><small>${name}</small><b>${value} <small>${more}</small></b></div>`;
@@ -132,6 +135,36 @@ button:focus-visible, a:focus-visible { outline: 2px solid #67e8f9; outline-offs
 .times span { flex: 1; white-space: nowrap; }
 .gear { display: inline-block; padding: 6px 12px; border-radius: 10px; background: rgba(255, 255, 255, .14); font-size: 20px; font-weight: 700; }
 .gear small { font-size: 14px; font-weight: 500; }
+/* The way to work and back, the week, and the tips. */
+.road h2 { margin: 26px 0 0; font-size: 19px; }
+.trip { display: grid; grid-template-columns: 24px 1fr auto 24px; gap: 2px 10px; align-items: center; margin-top: 14px; }
+.trip > .icon:first-child { color: #67e8f9; }
+.trip b { font-size: 16px; } .trip small { font-size: 13px; color: var(--muted); }
+.trip ul { grid-column: 2 / -1; margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.4; color: #fcd34d; }
+.plan h3 { margin: 4px 0 2px; font-size: 22px; color: var(--tone); }
+.plan p { margin: 0; font-size: 15px; line-height: 1.4; color: #dbe4f0; }
+.grid { display: grid; gap: 6px; align-items: center; margin-top: 12px; }
+.grid > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.grid > small { text-align: center; font-size: 12px; color: var(--muted); }
+.grid i { height: 30px; border-radius: 8px; display: grid; place-items: center; font: 700 14px/1 system-ui; color: #0b1220; background: var(--tone); }
+.grid i.guess { opacity: .55; }
+.grid p { grid-column: 1 / -1; margin: -2px 0 6px; font-size: 13px; line-height: 1.35; color: var(--muted); }
+.grid.days p { margin: 6px 0 -2px; font-size: 14px; color: #fff; }
+.best { margin: 10px 0 0; font-size: 15px; color: #cffafe; }
+.tip { display: flex; gap: 14px; align-items: flex-start; }
+.tip .icon { width: 26px; height: 26px; color: #67e8f9; }
+.tip b { display: block; font-size: 16px; } .tip span span { font-size: 14px; line-height: 1.4; color: #cdd7e4; }
+.small { height: 44px; padding: 0 4px; font-size: 14px; font-weight: 600; color: #67e8f9; }
+.pick { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-top: 8px; }
+.pick label { position: relative; }
+.pick input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; }
+.pick span { height: 46px; display: grid; place-items: center; border-radius: 12px; font-size: 13px; font-weight: 600; background: rgba(255, 255, 255, .08); }
+.pick :checked + span { background: #67e8f9; color: #082f36; }
+.pick :focus-visible + span { outline: 2px solid #fff; outline-offset: 2px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.page form :is(select, input[type=time]) { width: 100%; min-width: 0; height: 50px; margin-top: 8px; padding: 0 12px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .25);
+  background: #1a2436; color: #fff; font: inherit; font-size: 17px; color-scheme: dark; }
+.hint { font-size: 13px !important; color: var(--muted); }
 .road h1 { margin: 8px 0 0; font-size: 28px; }
 .where { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
 .state { display: flex; align-items: center; gap: 14px; }
@@ -484,6 +517,7 @@ class WeatherProApp extends HTMLElement {
     this.#put('.nav', [['weather', 'weather-partly-cloudy', 'Weather'], ['driving', 'road', 'Driving']].map(([id, image, name]) =>
       `<button type="button" data-section="${id}"${this.#section === id ? ' aria-current="page"' : ''}><span>${icon(image)}${id === 'driving' && worst ? `<i class="${LEVELS[worst]}" title="${worst === 2 ? 'Not a good time for a vehicle of yours' : 'Take care'}"></i>` : ''}</span>${name}</button>`).join(''));
     this.#$('.road').hidden = this.#section !== 'driving';
+    const { commute, tz } = this.#data ?? {};
     const add = `<button type="button" class="official" data-do="add">${icon('plus')}Add a vehicle</button>`;
     const top = `<h1>Driving</h1><p class="where">${escape(place?.name)}</p>`;
     if (!place) { this.#put('.road', `<h1>Driving</h1><div class="empty">${this.#failed ? 'The weather could not be read.<br>Trying again by itself.' : 'Reading the weather…'}</div>`); return; }
@@ -493,14 +527,58 @@ class WeatherProApp extends HTMLElement {
     }
     const state = `<div class="card state">${icon('road')}<span><small>Road now</small><b>${escape(driving.road_words)}</b></span></div>`;
     if (!rides.length) {
-      this.#put('.road', `${top}${state}<div class="empty"><b>What do you drive?</b><br>Add it, and see here if the road suits it.</div>${add}`);
+      this.#put('.road', `${top}${state}<div class="empty"><b>What do you drive?</b><br>Add it, and see here if the road suits it.</div>${add}${this.#commute(commute, tz)}${this.#tips(driving.tips)}`);
       return;
     }
     this.#put('.road', `${top}${state}
       ${rides.map((v) => `<button type="button" class="card ride ${LEVELS[v.level]}" data-ride="${escape(v.id)}">${ride(v.kind)}
         <span><small>${escape(v.name)}${v.mode ? ` · ${escape(v.mode.name)}` : ''}</small><b>${escape(v.verdict)}</b><span>${escape(v.reasons[0] ? `${v.reasons[0].words}. ${v.change}` : v.change)}</span></span>
         ${icon('chevron-right')}${this.#outlook(v.hours.slice(0, 24))}<span class="day-long"><span>Now</span><span>24 hours</span></span></button>`).join('')}
-      <div class="key-row"><span class="good">Good</span><span class="care">Care</span><span class="no">Don’t</span></div>${add}`);
+      <div class="key-row"><span class="good">Good</span><span class="care">Care</span><span class="no">Don’t</span></div>
+      ${this.#commute(commute, tz)}${this.#week(driving.week)}${this.#tips(driving.tips)}${add}`);
+  }
+
+  /** A row of cells for each vehicle. The sign says it again for who can't tell the colors apart. */
+  #cells(days) {
+    return days.map((d) => `<i class="${LEVELS[d.level]}${d.sure === false ? ' guess' : ''}" role="img" aria-label="${escape(`${d.name}: ${VERDICTS[d.level]}`)}">${['✓', '!', '✕'][d.level]}</i>`).join('');
+  }
+
+  #commute(commute, tz) {
+    if (!commute) return '';
+    const { mine, plan, place } = commute;
+    if (!mine) {
+      return `<h2>Commute</h2><div class="card plan"><p>Say when you leave and come back, and see what to take before you go.</p></div>
+        <button type="button" class="official" data-do="commute">${icon('briefcase')}Set your commute</button>`;
+    }
+    const change = '<button type="button" class="small" data-do="commute">Change commute</button>';
+    if (!plan) return `<h2>Commute</h2><div class="card plan"><p>No forecast for your next commute yet.</p></div>${change}`;
+    const clock = clocks(tz);
+    const ways = plan.trips.map((t) => t.way);
+    return `<h2>Commute</h2><div class="card plan ${LEVELS[plan.level]}"><header><span>${escape(plan.day)}${place ? ` · ${escape(place)}` : ''}</span>${plan.sure ? '' : '<span>Can still change</span>'}</header>
+      <h3>${escape(plan.title)}</h3><p>${escape(plan.why)}.</p>
+      ${plan.trips.map((t) => `<div class="trip">${icon(WAYS[t.way][0])}<span><b>${WAYS[t.way][1]}</b> <small>${escape(clock.time(t.start))}${t.extra ? ` · allow ${t.extra} min extra` : ''}</small></span><b>${deg(t.temperature)}</b><span title="${escape(skyWords(t.code))}">${icon(skyIcon(t.code, t.day))}</span>
+        ${t.notes.length ? `<ul>${t.notes.map((n) => `<li>${escape(n)}</li>`).join('')}</ul>` : ''}</div>`).join('')}
+      ${plan.vehicles.length ? `<div class="grid" style="grid-template-columns:minmax(0,1fr) repeat(${ways.length},64px)"><span></span>${ways.map((w) => `<small>${w === 'out' ? 'There' : 'Back'}</small>`).join('')}
+        ${plan.vehicles.map((v, i) => {
+          const why = (one) => [one.words, ...new Set(one.ways.map((w) => w.better).filter(Boolean))].join('. ');
+          // The same reason once is enough.
+          const said = plan.vehicles.slice(0, i).some((one) => why(one) === why(v));
+          return `<span>${escape(v.name)}</span>${this.#cells(v.ways.map((w) => ({ name: WAYS[w.way][1], level: w.level })))}${v.level && !said ? `<p>${escape(why(v))}.</p>` : ''}`;
+        }).join('')}</div>` : ''}</div>${change}`;
+  }
+
+  #week(week) {
+    if (!week) return '';
+    const { days, vehicles, best } = week;
+    return `<h2>Week ahead</h2>${best ? `<p class="best">${escape(best)}</p>` : ''}<div class="card">
+      <div class="grid days" style="grid-template-columns:repeat(${days.length},minmax(0,1fr));margin:0">${days.map((d) => `<small>${escape(d.name)}</small>`).join('')}
+      ${vehicles.map((v) => `<p>${escape(v.name)}</p>${this.#cells(v.days.map((d, i) => ({ ...days[i], level: d.level })))}`).join('')}</div></div>
+      ${days.some((d) => !d.sure) ? '<p class="where">Faded days are less certain. Tap a vehicle for the reasons.</p>' : ''}`;
+  }
+
+  #tips(tips) {
+    if (!tips?.length) return '';
+    return `<h2>Tips</h2>${tips.map((t) => `<div class="card tip">${icon(t.icon)}<span><b>${escape(t.title)}</b><span>${escape(t.text)}</span></span></div>`).join('')}`;
   }
 
   #openRide(id) {
@@ -524,8 +602,31 @@ class WeatherProApp extends HTMLElement {
     this.#$('.page').scrollTop = 0;
   }
 
+  #openCommute() {
+    this.#openForm();
+    this.#form.commute = true;
+    this.#renderPage();
+  }
+
+  #renderCommute() {
+    const { mine, places } = this.#data.commute;
+    const { days, leave, back, minutes, place } = mine ?? { days: [0, 1, 2, 3, 4], leave: '08:00', back: '17:00', minutes: 30, place: null };
+    const lengths = [...new Set([5, 10, 15, 20, 25, 30, 40, 50, 60, 75, 90, 120, 180, minutes])].sort((a, b) => a - b);
+    this.#put('.page', `<button type="button" class="back" data-do="back">${icon('arrow-left')}Back</button>
+      <form><h1>Your commute</h1>
+      <section><h2>Which days?</h2><div class="pick">${WEEKDAYS.map((name, i) => `<label><input type="checkbox" name="days" value="${i}"${days.includes(i) ? ' checked' : ''}><span>${name}</span></label>`).join('')}</div></section>
+      <section class="two"><div><h2><label for="leave">Leave home</label></h2><input type="time" id="leave" name="leave" required value="${escape(leave)}"></div>
+        <div><h2><label for="back">Head back</label></h2><input type="time" id="back" name="back" required value="${escape(back)}"></div></section>
+      <section><h2><label for="minutes">One way takes</label></h2><select id="minutes" name="minutes">${lengths.map((n) => `<option value="${n}"${n === minutes ? ' selected' : ''}>${n} minutes</option>`).join('')}</select></section>
+      <section><h2><label for="place">Where to?</label></h2><select id="place" name="place"><option value="">Close to home</option>${places.map((p) => `<option value="${escape(p.id)}"${p.id === place ? ' selected' : ''}>${escape(p.name)}</option>`).join('')}</select>
+        <p class="hint">Pick the city closest to it, and the weather there counts too. Only you see this.</p></section>
+      <p class="wrong" role="alert"></p>
+      <button type="submit" class="official">Save</button>${mine ? '<button type="button" class="plain" data-do="drop">Remove it</button>' : ''}</form>`);
+  }
+
   #renderForm() {
-    const { id } = this.#form;
+    const { id, commute } = this.#form;
+    if (commute) { this.#renderCommute(); return; }
     const known = this.#data.driving?.vehicles.find((v) => v.id === id);
     this.#put('.page', `<button type="button" class="back" data-do="back">${icon('arrow-left')}Back</button>
       <form><h1>${known ? 'Change it' : 'What do you drive?'}</h1>
@@ -537,14 +638,21 @@ class WeatherProApp extends HTMLElement {
   }
 
   async #save(form) {
-    const { id } = this.#form;
+    const { id, commute } = this.#form;
+    if (commute) {
+      const all = new FormData(form);
+      const days = all.getAll('days').map(Number);
+      if (!days.length) { this.#$('.page .wrong').textContent = 'Pick at least one day.'; return; }
+      await this.#send('weather_pro/commute', 'POST', { days, leave: all.get('leave').slice(0, 5), back: all.get('back').slice(0, 5), minutes: Number(all.get('minutes')), place: all.get('place') || null });
+      return;
+    }
     await this.#send(`weather_pro/vehicles${id ? `/${id}` : ''}`, 'POST', { name: form.elements.name.value.trim(), kind: form.elements.kind.value });
   }
 
   async #drop(button) {
     // One tap must not lose it.
     if (!button.sure) { button.sure = true; button.textContent = 'Tap again to remove it'; return; }
-    await this.#send(`weather_pro/vehicles/${this.#form.id}`, 'DELETE');
+    await this.#send(this.#form.commute ? 'weather_pro/commute' : `weather_pro/vehicles/${this.#form.id}`, 'DELETE');
   }
 
   async #send(path, method, body) {
@@ -586,8 +694,16 @@ class WeatherProApp extends HTMLElement {
       ${v.reasons.length ? `<section><h2>Why</h2><div class="whys">${v.reasons.map((r) => `<div class="${LEVELS[r.level]}"><b>${escape(r.words)}</b>${escape(r.tip)}</div>`).join('')}</div></section>` : ''}
       ${day(0, 'Next 24 hours')}${day(24, 'The 24 hours after that')}
       <div class="key-row"><span class="good">Good</span><span class="care">Care</span><span class="no">Don’t</span></div>
+      ${this.#days(v.id)}
       <section class="areas"><h2>Road now</h2><p>${escape(driving.road_words)}. Worked out from the weather, not measured. Look at the road before you go.${v.mode ? ' The names of the 4WD modes differ, so check your own manual.' : ''}</p></section>
       <button type="button" class="change" data-do="change">Change this vehicle</button>`);
+  }
+
+  /** The week in words, for one vehicle. */
+  #days(id) {
+    const { days, vehicles } = this.#data.driving.week ?? {};
+    const mine = vehicles?.find((v) => v.id === id);
+    return mine ? `<section><h2>Week ahead</h2><div class="whys">${mine.days.map((d, i) => `<div class="${LEVELS[d.level]}"><b>${escape(days[i].name)}</b>${escape(d.words)}${days[i].sure ? '' : ' (less certain)'}</div>`).join('')}</div></section>` : '';
   }
 
   #liveAlerts() {
@@ -829,6 +945,7 @@ class WeatherProApp extends HTMLElement {
     else if (day) this.#openDay(Number(day));
     else if (vehicle) this.#openRide(vehicle);
     else if (act === 'add') this.#openForm();
+    else if (act === 'commute') this.#openCommute();
     else if (act === 'change') this.#openForm(this.#ride);
     else if (act === 'drop') this.#drop(button);
     else if (act === 'back' && (this.#day || this.#ride || this.#form)) this.#back();

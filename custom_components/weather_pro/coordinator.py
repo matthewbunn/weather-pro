@@ -18,7 +18,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util.location import distance
 from homeassistant.util.unit_system import METRIC_SYSTEM
 
-from . import driving, house, notices, people, sources
+from . import commute, driving, house, notices, outlook, people, sources
+from .commutes import COMMUTES, places
 from .const import (
     CONF_WATCHED,
     DOMAIN,
@@ -47,6 +48,8 @@ SHARED = 5000
 KEPT_READINGS_SECONDS = 3600
 # The same bad news about driving is not told again within this time.
 DRIVING_SECONDS = 3 * 3600
+# Older weather gives no advice about the commute.
+OLD_SECONDS = 3 * 3600
 
 type WeatherProConfigEntry = ConfigEntry[WeatherProCoordinator]
 
@@ -79,6 +82,8 @@ class WeatherProCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._before: dict[str, dict[str, Any]] = {}
         self._drive_told: dict[str, float] = {}
         self._told_open: set[str] = set()
+        # The last alerts that were read for each place.
+        self._alerts: dict[tuple[float, float], list[dict[str, Any]]] = {}
         # What the map's layers were read for: the area, when, and the answer.
         self._areas: deque[tuple[sources.Area, float, dict[str, Any]]] = deque(
             maxlen=KEPT_AREAS
@@ -145,10 +150,14 @@ class WeatherProCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if (distance(found[0], found[1], old.lat, old.lon) or 0) > people.AT_HOME:
             self.hass.async_create_task(self.async_request_refresh())
 
+    def _nearest(self, spot: Spot) -> tuple[float, Reading]:
+        """Return the closest place with a forecast, and how many meters away it is."""
+        near = [(distance(spot.lat, spot.lon, r.lat, r.lon) or 0, r) for r in self._readings]
+        return min(near, key=lambda one: one[0])
+
     def _reading(self, spot: Spot, now: float) -> Reading:
         """Return the forecast to use for a place, a new one when nobody was near."""
-        near = [(distance(spot.lat, spot.lon, r.lat, r.lon) or 0, r) for r in self._readings]
-        far, best = min(near, key=lambda one: one[0])
+        far, best = self._nearest(spot)
         if far > SHARED:
             best = Reading(spot.lat, spot.lon)
             self._readings.append(best)
@@ -161,11 +170,15 @@ class WeatherProCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         home = self._readings[0]
         spots = self._spots = self._find_people()
         readings = {who: self._reading(spot, now) for who, spot in spots.items()}
+        # The other end of each commute.
+        ends = self.hass.data[COMMUTES].spots()
+        for spot in ends:
+            self._reading(spot, now)
         self._readings = [
             r for r in self._readings if r is home or now - r.used < KEPT_READINGS_SECONDS
         ]
         wanted = [r for r in self._readings if r is home or r.used == now]
-        points = {_point(spot): spot for spot in (self._home, *spots.values())}
+        points = {_point(spot): spot for spot in (self._home, *spots.values(), *ends)}
         run, answers, *_ = await asyncio.gather(
             self._read_radar_run(now),
             asyncio.gather(*(self._read_alerts(spot) for spot in points.values())),
@@ -176,6 +189,10 @@ class WeatherProCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if home.forecast is None:
             raise UpdateFailed("No forecast")
         alerts = dict(zip(points, answers, strict=True))
+        self._alerts = {
+            point: self._alerts.get(point, []) if found is None else found
+            for point, found in alerts.items()
+        }
         self._tell_open()
         data = self._data(self._home, home, alerts, self.data, now)
         self._tell_home(alerts[_point(self._home)])
@@ -239,7 +256,60 @@ class WeatherProCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def for_user(self, user_id: str | None) -> dict[str, Any]:
         """Return the weather where this user is, or at home, with their vehicles."""
         who = people.person_of(self.hass, user_id)
-        return self._with_driving(self._people.get(who, self.data), user_id)
+        data = self._with_driving(self._people.get(who, self.data), user_id)
+        now = time.time()
+        if data["driving"]:
+            vehicles = vehicles_for(self.hass, self.config_entry, user_id)
+            hours = driving.road(data, data["metric"], now, None)
+            times = outlook.Times(data["tz"], now)
+            past = driving.temperatures(data["past"], data["metric"])
+            data["driving"] |= {
+                "week": outlook.week(hours, data["alerts"], vehicles, times),
+                "tips": outlook.tips(hours, past, vehicles, data["metric"], times),
+            }
+        mine = self.hass.data[COMMUTES].of(user_id)
+        data["commute"] = {
+            "mine": mine and {**mine, "place": (mine["place"] or {}).get("id")},
+            "place": mine and (mine["place"] or {}).get("name"),
+            "plan": self._commute(user_id, now),
+            "places": [
+                {"id": p["id"], "name": p["name"]} for p in self.commute_places(user_id)
+            ],
+        }
+        return data
+
+    def commute_places(self, user_id: str | None) -> list[dict[str, Any]]:
+        """Return where this user can commute to, also when a zone they use is gone."""
+        found = places(self.hass, self._home, self._cities)
+        mine = self.hass.data[COMMUTES].of(user_id)
+        if mine and mine["place"] and all(p["id"] != mine["place"]["id"] for p in found):
+            found.insert(0, mine["place"])
+        return found
+
+    def _commute(self, user_id: str | None, now: float) -> dict[str, Any] | None:
+        """Return the advice for the next commute, or None without one or without weather."""
+        mine = self.hass.data[COMMUTES].of(user_id)
+        if not mine:
+            return None
+        spots = [self._home]
+        if place := mine["place"]:
+            spots.append(Spot(place["name"], place["lat"], place["lon"], False))
+        ends = []
+        for spot in spots:
+            far, reading = self._nearest(spot)
+            if far > SHARED or not reading.forecast or now - reading.forecast_at > OLD_SECONDS:
+                return None
+            alerts = self._alerts.get(_point(spot), [])
+            ends.append(commute.end(reading.forecast, alerts, self._metric, now))
+        return commute.plan(
+            mine,
+            ends,
+            [(spot.lat, spot.lon) for spot in spots],
+            vehicles_for(self.hass, self.config_entry, user_id),
+            self._readings[0].forecast["tz"],
+            self._metric,
+            now,
+        )
 
     def _with_driving(self, data: dict[str, Any], user_id: str | None) -> dict[str, Any]:
         vehicles = vehicles_for(self.hass, self.config_entry, user_id)
@@ -257,7 +327,9 @@ class WeatherProCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             data = self._people.get(person.entity_id)
             if not spot or not spot.known or not data or not data["daily"]:
                 continue
-            mine = self._with_driving(data, person.attributes.get("user_id"))
+            user_id = person.attributes.get("user_id")
+            mine = self._with_driving(data, user_id)
+            plan = self._commute(user_id, now)
             found.append(
                 {
                     "person": person.entity_id,
@@ -265,7 +337,7 @@ class WeatherProCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "place": notices.place_words(spot, now),
                     "home": spot.home,
                     "url": f"/{PANEL_PATH}",
-                    **notices.briefing(mine),
+                    **notices.briefing(mine, plan),
                 }
             )
         return found
