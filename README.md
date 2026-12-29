@@ -6,9 +6,12 @@
 
 ![The desktop: radar at the top left, 48 hours below it, and the current weather and eight days on the right](docs/desktop.png)
 
-- **Real radar** you can play back, with wind, temperature and nearby cities on top
+- **Real radar** you can play back, and a forecast radar for the next 6 hours, with wind, temperature and nearby cities on top
+- **Snow and ice in inches**, day by day, from the National Weather Service
+- **The next two hours of rain** as a chart, and the day in one line
+- **Windows open and rain coming?** It says so
 - **Every National Weather Service alert** on its own page, with what to do and the official text
-- **Chart, hourly and 8 days**, in the time zone of the place
+- **Chart, hourly and 8 days**, in the time zone of the place. Tap a day to open it
 - **Fits the screen:** a draggable sheet on a phone, everything at once on a desktop
 - **No signal?** The last weather still opens (needs https, see below)
 - No accounts and no keys
@@ -51,15 +54,23 @@ actions:
 
 The event also carries `severity` and `official_url`.
 
+## Open windows and rain
+
+Weather Pro watches your window and garage sensors, and shows a warning when one is open and rain or snow is less than 30 minutes away. Doors are not watched unless you pick them. Change the list, or empty it to turn this off, under **Settings > Devices & services > Weather Pro > Configure**.
+
+For a notification, use the event `weather_pro_open_in_rain`. It carries `names`, `entities`, `wet_in` (minutes) and `url`.
+
 ## Good to know
 
 - **Do not rely on this alone in dangerous weather.** Keep the emergency alerts of your phone on.
+- The yellow part of the radar slider is a forecast, not a measurement. It can be wrong about where and when.
+- Snow totals are official for about the next three days. After that, and outside the United States, they come from the forecast model, which does not give ice.
 - Radar covers the contiguous United States, alerts all of the United States. The forecast works everywhere.
 - **Privacy:** the place is rounded to about half a mile before it is sent to the weather services. The map pictures are loaded by your phone, so those servers see roughly which area you look at. Your weather is only shown after signing in to Home Assistant.
 
 ## Where it comes from
 
-Forecast and air quality: [Open-Meteo](https://open-meteo.com) (CC BY 4.0, free for non-commercial use). Alerts: [National Weather Service](https://www.weather.gov). Radar: NEXRAD by the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu). Satellite picture: Esri, Maxar, Earthstar Geographics. City names: [GeoNames](https://www.geonames.org) (CC BY 4.0). Map: [Leaflet](https://leafletjs.com) (BSD-2-Clause). Icons: [Material Design Icons](https://pictogrammers.com) (Apache 2.0).
+Forecast and air quality: [Open-Meteo](https://open-meteo.com) (CC BY 4.0, free for non-commercial use). Alerts: [National Weather Service](https://www.weather.gov). Radar: NEXRAD by the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu), which also draws the forecast radar from NOAA's HRRR model. Snow and ice: National Weather Service. Satellite picture: Esri, Maxar, Earthstar Geographics. City names: [GeoNames](https://www.geonames.org) (CC BY 4.0). Map: [Leaflet](https://leafletjs.com) (BSD-2-Clause). Icons: [Material Design Icons](https://pictogrammers.com) (Apache 2.0).
 
 ## Tests
 

@@ -40,6 +40,8 @@ async def sources(hass):
     with (
         patch.object(services, "forecast", AsyncMock(return_value=FORECAST)) as forecast,
         patch.object(services, "alerts", AsyncMock(return_value=[alert("a")])) as alerts,
+        patch.object(services, "snow_address", AsyncMock(return_value=None)),
+        patch.object(services, "radar_run", AsyncMock(side_effect=TimeoutError)),
         patch("homeassistant.components.panel_custom.async_register_panel"),
         patch("homeassistant.components.frontend.async_remove_panel"),
     ):
@@ -93,3 +95,89 @@ async def test_who_may_read_what(hass, sources, hass_client_no_auth):
     again = await client.get("/weather-pro-app/", headers={"If-None-Match": page.headers["ETag"]})
     assert again.status == 304
     assert (await client.get("/weather-pro-app/manifest.json")).status == 404
+
+
+def wet(minutes):
+    """Return a forecast that gets wet that many minutes from now."""
+    start = time.time() + minutes * 60
+    return {**FORECAST, "minutely": [
+        {"time": start - 900, "precipitation": 0}, {"time": start, "precipitation": 0.5},
+    ]}
+
+
+async def test_open_windows_are_told_once_before_rain(hass, sources, hass_client):
+    """Only while it is about to rain, and only what is open."""
+    forecast, _ = sources
+    told = async_capture_events(hass, "weather_pro_open_in_rain")
+    window = {"device_class": "window", "friendly_name": "Kitchen"}
+    hass.states.async_set("binary_sensor.kitchen", "on", window)
+    hass.states.async_set("binary_sensor.attic", "off", window)
+    hass.states.async_set("binary_sensor.cellar", "unavailable", window)
+    hass.states.async_set("binary_sensor.front", "on", {"device_class": "door"})
+    client = await hass_client()
+
+    async def shown():
+        return (await (await client.get("/api/weather_pro/data")).json())["house"]
+
+    coordinator = hass.config_entries.async_entries("weather_pro")[0].runtime_data
+    for minutes, count in ((120, 0), (20, 1), (15, 1)):
+        forecast.return_value = wet(minutes)
+        coordinator._forecast_at = 0
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert len(told) == count
+    assert told[0].data["names"] == ["Kitchen"]
+    assert (await shown())["open"] == ["Kitchen"]
+    hass.states.async_set("binary_sensor.kitchen", "off", window)
+    assert await shown() is None
+
+
+async def test_picking_what_to_watch(hass, sources):
+    """The form starts with what was found, and an empty list means none."""
+    hass.states.async_set("cover.garage", "open", {"device_class": "garage"})
+    entry = hass.config_entries.async_entries("weather_pro")[0]
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    (field,) = form["data_schema"].schema
+    assert field.description["suggested_value"] == ["cover.garage"]
+    await hass.config_entries.options.async_configure(form["flow_id"], {})
+    await hass.async_block_till_done()
+    assert entry.options == {"watched": []}
+    entry.runtime_data._forecast = wet(5)
+    assert entry.runtime_data.house() is None
+
+
+async def test_snow_in_inches():
+    """Lengths of time are read, zeros are dropped, and how far it goes is kept."""
+    raw = {"properties": {
+        "snowfallAmount": {"values": [
+            {"validTime": "2026-12-29T00:00:00+00:00/PT6H", "value": 50.8},
+            {"validTime": "2026-12-29T06:00:00+00:00/P1DT6H", "value": 0},
+        ]},
+        "iceAccumulation": {"values": []},
+    }}
+    with patch.object(services, "_get", AsyncMock(return_value=raw)):
+        found = await services.snow(None, "", False)
+    start = 1798502400
+    assert found == {"snow": [[start, start + 21600, 2.0]], "ice": [], "until": start + 129600}
+
+
+async def test_amounts_belong_to_the_time_after_each_step():
+    """Open-Meteo gives rain for the time before."""
+    now = 1798502400
+    raw = {
+        "timezone": "UTC", "current": {"time": now},
+        "minutely_15": {"time": [now, now + 900], "precipitation": [1, 2]},
+        "hourly": {
+            "time": [now - 7200, now, now + 3600], "precipitation_probability": [1, 2, 3],
+            "precipitation": [1, 2, 3], "snowfall": [1, 2, 3], "weather_code": [7, 8, 9],
+        },
+        "daily": {"time": [now - 86400, now]},
+    }
+    with patch.object(services, "_get", AsyncMock(side_effect=[raw, TimeoutError()])):
+        found = await services.forecast(None, 1, 2, True)
+    assert [step["time"] for step in found["minutely"]] == [now - 900, now]
+    assert [(h["time"], h["precipitation_probability"], h["weather_code"]) for h in found["hourly"]] == [
+        (now, 3, 8), (now + 3600, 3, 9),
+    ]
+    assert found["yesterday"]["time"] == now - 86400
+    assert [day["time"] for day in found["daily"]] == [now]

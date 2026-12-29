@@ -84,7 +84,11 @@ class DataView(HomeAssistantView):
 
     async def get(self, request: web.Request) -> web.Response:
         """Return the newest that is known."""
-        return self.json(_coordinator(request.app[KEY_HASS]).data)
+        coordinator = _coordinator(request.app[KEY_HASS])
+        # A window may have been closed since the last refresh.
+        found = coordinator.house()
+        house = found and {**found, "open": list(found["open"].values())}
+        return self.json({**coordinator.data, "house": house})
 
 
 class GridView(HomeAssistantView):

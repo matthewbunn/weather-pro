@@ -14,5 +14,14 @@
         "data": { "name": "Name shown in the app", "location": "Location" }
       }
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Rain warnings",
+        "description": "Weather Pro says when one of these is open and rain or snow is less than 30 minutes away. Leave it empty for no warnings.",
+        "data": { "watched": "Windows, doors and garages to watch" }
+      }
+    }
   }
 }

@@ -1,7 +1,12 @@
 // The map: real radar, and wind, temperature and cities drawn over it.
 const RADAR = 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913';
 const SATELLITE = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
-const LOOP = [50, 40, 30, 20, 10, 0]; // minutes ago
+// The High-Resolution Rapid Refresh model draws what the radar should look like, every 15 minutes up to 18 hours ahead.
+const AHEAD = 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/hrrr::REFD-F';
+const PAST = [-50, -40, -30, -20, -10, 0]; // minutes from now
+const COMING = [30, 60, 90, 120, 150, 180, 240, 300, 360];
+const LAST_MINUTE = 1080;
+const OLDEST_RUN_SECONDS = 8 * 3600;
 const RADAR_OPACITY = 0.75;
 const FRAME_MS = 700;
 const LAST_FRAME_MS = 1800;
@@ -39,14 +44,18 @@ function heat(celsius) {
 export class WeatherMap {
   layers = { radar: true, wind: false, temp: false, cities: false };
   playing = false;
-  #box; #map; #onChange; #getGrid; #place; #metric;
+  at = 0; // the picture shown, in minutes from now
+  run = null; // when the forecast radar was started, in seconds
+  #time; #box; #map; #onChange; #getGrid; #place; #metric;
   #frames = new Map(); #grid = null; #gridAt = 0; #gridAsk = null;
   #temp; #wind; #particles = []; #frameAsk = 0; #timer = 0; #cities; #loading = false;
 
-  constructor(box, { place, metric, getGrid, onChange }) {
+  constructor(box, { place, metric, run, time, getGrid, onChange }) {
     this.#box = box;
     this.#place = place;
     this.#metric = metric;
+    this.run = run;
+    this.#time = time;
     this.#getGrid = getGrid;
     this.#onChange = onChange;
   }
@@ -85,7 +94,7 @@ export class WeatherMap {
   refresh() {
     if (!this.#map || this.playing || this.#loading) return;
     this.#dropFrames();
-    if (this.layers.radar) this.#showFrame(0);
+    if (this.layers.radar) this.#showFrame(this.steps.includes(this.at) ? this.at : 0);
     if (this.layers.wind || this.layers.temp || this.layers.cities) this.#needGrid();
   }
 
@@ -95,7 +104,7 @@ export class WeatherMap {
     const on = this.layers[name];
     if (name === 'radar') {
       if (on) this.#showFrame(0);
-      else { this.pause(); this.#dropFrames(); }
+      else { this.pause(); this.#dropFrames(); this.at = 0; }
     } else if (on) this.#needGrid();
     this.#drawAll();
     this.#onChange();
@@ -110,20 +119,37 @@ export class WeatherMap {
 
   // Radar
 
-  #frame(ago) {
-    let frame = this.#frames.get(ago);
+  /** The pictures there are, in minutes from now. */
+  get steps() {
+    const now = Date.now() / 1000;
+    if (!this.run || now - this.run > OLDEST_RUN_SECONDS) return PAST;
+    return [...PAST, ...COMING.filter((at) => this.#comes(at).minute <= LAST_MINUTE)];
+  }
+
+  /** The forecast picture nearest to that many minutes from now. */
+  #comes(at) {
+    const time = Math.round((Date.now() / 1000 + at * 60) / 900) * 900;
+    return { time, minute: Math.round((time - this.run) / 60) };
+  }
+
+  #frame(at) {
+    let frame = this.#frames.get(at);
     if (!frame) {
-      const name = ago ? `${RADAR}-m${String(ago).padStart(2, '0')}m` : RADAR;
+      const coming = at > 0 ? this.#comes(at) : null;
+      const run = coming && new Date(this.run * 1000).toISOString().replace(/\D/g, '').slice(0, 12);
+      const name = coming ? `${AHEAD}${String(coming.minute).padStart(4, '0')}-${run}`
+        : at ? `${RADAR}-m${String(-at).padStart(2, '0')}m` : RADAR;
       // The pictures change every five minutes under the same name.
       const mark = Math.floor(Date.now() / 300000);
-      frame = window.L.tileLayer(`${name}/{z}/{x}/{y}.png?t=${mark}`, { opacity: 0, maxZoom: 13, maxNativeZoom: 10, className: 'radar' });
+      frame = window.L.tileLayer(`${name}/{z}/{x}/{y}.png?t=${mark}`, { opacity: 0, maxZoom: 13, maxNativeZoom: coming ? 8 : 10, className: 'radar' });
+      frame.time = coming?.time;
       frame.ready = new Promise((done) => { frame.once('load', done); });
       // An empty map must not pass for a dry one: say when pictures are on their way or missing.
       frame.on('loading', () => { frame.busy = true; frame.missed = 0; this.#onChange(); });
       frame.on('tileerror', () => { frame.missed += 1; });
       frame.on('load', () => { frame.busy = false; this.#onChange(); });
       frame.addTo(this.#map);
-      this.#frames.set(ago, frame);
+      this.#frames.set(at, frame);
     }
     return frame;
   }
@@ -133,20 +159,28 @@ export class WeatherMap {
     this.#frames.clear();
   }
 
-  #showFrame(ago) {
-    this.#frame(ago);
-    for (const [key, frame] of this.#frames) frame.setOpacity(key === ago ? RADAR_OPACITY : 0);
-    this.ago = ago;
+  /** Moves to one of `steps`, as the slider does. */
+  show(at) {
+    if (!this.#map || !this.layers.radar) return;
+    this.#halt();
+    this.#showFrame(at);
+  }
+
+  #showFrame(at) {
+    this.#frame(at);
+    for (const [key, frame] of this.#frames) frame.setOpacity(key === at ? RADAR_OPACITY : 0);
+    this.at = at;
     this.#onChange();
   }
 
   get radarLabel() {
     if (!this.layers.radar) return '';
     if (this.#loading) return 'Loading…';
-    const frame = this.#frames.get(this.ago);
+    const frame = this.#frames.get(this.at);
     if (frame?.busy && !this.playing) return 'Loading…';
     if (frame?.missed) return 'Radar incomplete';
-    return this.ago ? `${this.ago} min ago` : 'Radar now';
+    if (this.at > 0) return `Forecast ${this.#time(frame?.time ?? Date.now() / 1000)}`;
+    return this.at ? `${-this.at} min ago` : 'Radar now';
   }
 
   async play() {
@@ -156,24 +190,36 @@ export class WeatherMap {
     this.#onChange();
     // A slow old picture must not hold up the loop.
     const limit = new Promise((done) => { setTimeout(done, LOAD_LIMIT_MS); });
-    await Promise.race([Promise.all(LOOP.map((ago) => this.#frame(ago).ready)), limit]);
+    const steps = this.steps;
+    await Promise.race([Promise.all(steps.map((at) => this.#frame(at).ready)), limit]);
     if (!this.#loading) return;
     this.#loading = false;
     if (!this.#map) return;
     this.playing = true;
-    let i = 0;
+    // From where the slider stands, or from the start when that is now or the end.
+    let i = this.at === 0 || this.at === steps.at(-1) ? 0 : Math.max(0, steps.indexOf(this.at));
     const next = () => {
-      if (!document.hidden) { this.#showFrame(LOOP[i]); i = (i + 1) % LOOP.length; }
+      if (!document.hidden) { this.#showFrame(steps[i]); i = (i + 1) % steps.length; }
       this.#timer = setTimeout(next, i === 0 ? LAST_FRAME_MS : FRAME_MS);
     };
     next();
   }
 
-  pause() {
+  #halt() {
     clearTimeout(this.#timer);
     this.playing = false;
     this.#loading = false;
-    if (this.#map && this.layers.radar) this.#showFrame(0);
+  }
+
+  /** Stops where it is; the label says which time that shows. */
+  pause() {
+    this.#halt();
+    this.#onChange();
+  }
+
+  /** Back to the radar of now, for somebody who opens the app again. */
+  now() {
+    if (!this.playing) this.at = 0;
   }
 
   // Wind, temperature and cities
