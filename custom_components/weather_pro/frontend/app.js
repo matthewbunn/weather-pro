@@ -18,6 +18,9 @@ const LEGENDS = {
   wind: ['Calm', 'Strong', '#bae6fd,#fdba74,#f87171'],
 };
 
+const RIDES = { motorcycle: 'motorbike', car: 'car', awd: 'car' }; // the rest are 4x4s
+const LEVELS = ['good', 'care', 'no'];
+
 const HINT = matchMedia('(hover: hover)').matches ? 'Point at the chart to read it' : 'Touch the chart to read it';
 const tile = (name, value, more = '') => `<div class="tile"><small>${name}</small><b>${value} <small>${more}</small></b></div>`;
 const deg = (value) => (value == null ? '–' : `${Math.round(value)}°`);
@@ -101,6 +104,31 @@ button:focus-visible, a:focus-visible { outline: 2px solid #67e8f9; outline-offs
 .fall span { display: flex; align-items: flex-end; height: 40px; margin: 4px 0; }
 .fall i { width: 100%; max-width: 34px; margin: 0 auto; min-height: 1px; border-radius: 4px 4px 0 0; background: linear-gradient(#f0f9ff, #7dd3fc); }
 .icy { margin: 8px 0 0; font-size: 13px; color: #fcd34d; }
+.drive { padding: 12px 12px 4px; }
+.drive header { align-items: center; justify-content: flex-start; }
+.drive header .icon { width: 18px; height: 18px; }
+.good { --tone: #4ade80; } .care { --tone: #fbbf24; } .no { --tone: #f87171; }
+.ride { display: grid; grid-template-columns: 28px 1fr 18px; gap: 2px 12px; align-items: center; width: 100%; padding: 12px 0; text-align: left; }
+.ride + .ride { border-top: 1px solid rgba(255, 255, 255, .1); }
+.ride > .icon:first-child { width: 28px; height: 28px; color: var(--tone); }
+.ride > .icon:last-child { width: 18px; height: 18px; opacity: .6; }
+.ride small { display: block; font-size: 13px; color: var(--muted); }
+.ride b { display: block; font-size: 17px; color: var(--tone); }
+.ride span span { font-size: 13px; color: #cdd7e4; }
+.ride .outlook { grid-column: 1 / -1; margin-top: 8px; }
+.outlook { display: flex; align-items: flex-end; gap: 2px; height: 22px; }
+.outlook i { flex: 1; border-radius: 2px; background: var(--tone); }
+.outlook .good { height: 100%; } .outlook .care { height: 60%; } .outlook .no { height: 25%; }
+.outlook.big { height: 44px; margin-top: 10px; }
+.times { display: flex; margin-top: 5px; font-size: 12px; color: var(--muted); }
+.times span { flex: 1; white-space: nowrap; }
+.gear { display: inline-block; padding: 6px 12px; border-radius: 10px; background: rgba(255, 255, 255, .14); font-size: 20px; font-weight: 700; }
+.gear small { font-size: 14px; font-weight: 500; }
+.whys { display: grid; gap: 10px; margin-top: 8px; }
+.whys div { padding: 10px 14px; border-radius: 12px; border-left: 4px solid var(--tone); background: rgba(255, 255, 255, .06); font-size: 15px; line-height: 1.4; color: #cdd7e4; }
+.whys b { display: block; font-size: 17px; color: #fff; }
+.key-row { display: flex; gap: 16px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+.key-row span::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; background: var(--tone); }
 .strip { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 12px calc(-1 * var(--side)) 0; padding: 0 var(--side); }
 .strip::-webkit-scrollbar { display: none; }
 .tile { flex: none; min-width: 96px; padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, .06); }
@@ -196,7 +224,7 @@ h2 { margin: 0; }
 
 class WeatherProApp extends HTMLElement {
   #root; #get = null; #data = null; #failed = false; #map = null; #timer = 0; #tab = 'chart'; #part = ''; #wide = false; #tall = false;
-  #alert = null; #day = null; #snap = 1; #dragging = false; #size; #asking = null; #soon = 0;
+  #alert = null; #day = null; #ride = null; #snap = 1; #dragging = false; #size; #asking = null; #soon = 0;
 
   constructor() {
     super();
@@ -217,7 +245,7 @@ class WeatherProApp extends HTMLElement {
           <div class="keys"><span class="legend"></span><span class="credit">NEXRAD/IEM · Esri · Open-Meteo</span></div></div>
       </div>
       <div class="sheet"><button type="button" class="handle" aria-label="Resize the map"></button>
-        <div class="scroll"><div class="head"></div><div class="alerts"></div><div class="housebox"></div><div class="rainbox"></div><div class="snowbox"></div><div class="strip tiles"></div>
+        <div class="scroll"><div class="head"></div><div class="alerts"></div><div class="housebox"></div><div class="rainbox"></div><div class="snowbox"></div><div class="drivebox"></div><div class="strip tiles"></div>
           <div class="tabs" role="tablist">${[['chart', 'Chart'], ['hours', 'Hourly'], ['days', '8 days']].map(([id, name]) =>
             `<button type="button" role="tab" data-tab="${id}">${name}</button>`).join('')}</div>
           <div class="dock"><div class="chartbox"></div><div class="hoursbox"></div></div><div class="daysbox"></div><div class="foot"></div></div></div>
@@ -258,7 +286,7 @@ class WeatherProApp extends HTMLElement {
 
   #key = (event) => {
     if (event.key !== 'Escape') return;
-    if (this.#alert) { this.alert = null; this.#tell('alert-closed'); } else if (this.#day) this.#openDay(null);
+    if (this.#alert) { this.alert = null; this.#tell('alert-closed'); } else if (this.#day) this.#openDay(null); else if (this.#ride) this.#openRide(null);
   };
 
   #wake = () => {
@@ -274,7 +302,7 @@ class WeatherProApp extends HTMLElement {
   set alert(id) {
     if (id === this.#alert) return;
     this.#alert = id;
-    this.#day = null;
+    this.#day = this.#ride = null;
     this.#renderPage();
   }
 
@@ -334,6 +362,7 @@ class WeatherProApp extends HTMLElement {
     this.#put('.alerts', live.map((a) => `<button type="button" class="alert ${escape(a.severity)}" data-alert="${escape(a.id)}">${icon('alert')}
       <span><b>${escape(a.event)}</b><span>${escape(this.#when(a, now, clock))}</span></span>${icon('chevron-right')}</button>`).join(''));
     this.#renderExtras(now, clock, stale);
+    this.#renderDrive(stale);
     const speed = metric ? 'km/h' : 'mph';
     const sun = [today.sunrise, today.sunset, data.daily[data.daily.indexOf(today) + 1]?.sunrise].find((time) => time > now);
     this.#put('.tiles', [
@@ -380,6 +409,51 @@ class WeatherProApp extends HTMLElement {
     this.#put('.snowbox', `<div class="card"><header><span>Snow still to come</span><span>${total ? `${total} in all` : ''}</span></header>
       <div class="fall">${shown.map((f) => `<div><b>${snowWords(f.snow, metric) || '–'}</b><span><i style="height:${Math.round(f.snow / most * 100)}%"></i></span>${name(f)}</div>`).join('')}</div>
       ${ice.length ? `<p class="icy">Ice: ${ice.map((f) => `${name(f)} ${iceWords(f.ice, metric)}`).join(', ')}</p>` : ''}</div>`);
+  }
+
+  /** The bars say it twice, in color and in height, for who can't tell the colors apart. */
+  #outlook(hours, big = '') {
+    return `<div class="outlook ${big}" aria-hidden="true">${hours.map((h) => `<i class="${LEVELS[h.level]}"></i>`).join('')}</div>`;
+  }
+
+  #renderDrive(stale) {
+    const { driving } = this.#data;
+    // Old weather must not send anybody out.
+    if (!driving?.vehicles.length || stale || this.#failed) { this.#put('.drivebox', ''); return; }
+    this.#put('.drivebox', `<div class="card drive"><header>${icon('road')}<span>Road: ${escape(driving.road_words)}</span></header>
+      ${driving.vehicles.map((v) => `<button type="button" class="ride ${LEVELS[v.level]}" data-ride="${escape(v.id)}">${icon(RIDES[v.kind] ?? 'truck')}
+        <span><small>${escape(v.name)}${v.mode ? ` · ${escape(v.mode.name)}` : ''}</small><b>${escape(v.verdict)}</b><span>${escape(v.reasons[0] ? `${v.reasons[0].words}. ${v.change}` : v.change)}</span></span>
+        ${icon('chevron-right')}${this.#outlook(v.hours.slice(0, 24))}</button>`).join('')}</div>`);
+  }
+
+  #openRide(id) {
+    this.#ride = id;
+    this.#renderPage();
+    this.#$('.page').scrollTop = 0;
+  }
+
+  #renderRide() {
+    const { driving, tz } = this.#data;
+    const back = `<button type="button" class="back" data-do="back">${icon('arrow-left')}Weather</button>`;
+    const v = driving?.vehicles.find((one) => one.id === this.#ride);
+    const old = this.#failed || Date.now() / 1000 - this.#data.updated > STALE_SECONDS;
+    if (!v || old) {
+      this.#put('.page', `${back}<div class="empty">${v ? 'The weather is too old for advice.' : 'This vehicle is gone.'}</div>`);
+      return;
+    }
+    const clock = clocks(tz);
+    const day = (from, name) => {
+      const hours = v.hours.slice(from, from + 24);
+      if (hours.length < 24) return '';
+      return `<section><h2>${name}</h2>${this.#outlook(hours, 'big')}
+        <div class="times">${[0, 6, 12, 18].map((i) => `<span>${from + i ? clock.hour(hours[i].time) : 'Now'}</span>`).join('')}</div></section>`;
+    };
+    this.#put('.page', `${back}<div class="hero ${LEVELS[v.level]}">${icon(RIDES[v.kind] ?? 'truck')}<h1>${escape(v.verdict)}</h1><p>${escape(v.name)}</p><p>${escape(v.change)}</p></div>
+      ${v.mode ? `<section><h2>Drive in</h2><p><span class="gear">${escape(v.mode.name)}${v.mode.extra ? ` <small>${escape(v.mode.extra)}</small>` : ''}</span></p><p>${escape(v.mode.tip)}</p></section>` : ''}
+      ${v.reasons.length ? `<section><h2>Why</h2><div class="whys">${v.reasons.map((r) => `<div class="${LEVELS[r.level]}"><b>${escape(r.words)}</b>${escape(r.tip)}</div>`).join('')}</div></section>` : ''}
+      ${day(0, 'Next 24 hours')}${day(24, 'The 24 hours after that')}
+      <div class="key-row"><span class="good">Good</span><span class="care">Care</span><span class="no">Don’t</span></div>
+      <section class="areas"><h2>Road now</h2><p>${escape(driving.road_words)}. Worked out from the weather, not measured. Look at the road before you go.</p></section>`);
   }
 
   #liveAlerts() {
@@ -502,6 +576,7 @@ class WeatherProApp extends HTMLElement {
 
   #openDay(time) {
     this.#day = time;
+    this.#ride = null;
     this.#renderPage();
     this.#$('.page').scrollTop = 0;
   }
@@ -543,8 +618,9 @@ class WeatherProApp extends HTMLElement {
 
   #renderPage() {
     const page = this.#$('.page');
-    page.hidden = !(this.#alert || this.#day) || !this.#data;
+    page.hidden = !(this.#alert || this.#day || this.#ride) || !this.#data;
     if (page.hidden) return;
+    if (this.#ride) { this.#renderRide(); return; }
     if (!this.#alert) { this.#renderDay(); return; }
     const now = Date.now() / 1000;
     const clock = clocks(this.#data.tz);
@@ -609,12 +685,14 @@ class WeatherProApp extends HTMLElement {
   #click(event) {
     const button = event.target.closest('button');
     if (!button) return;
-    const { do: act, layer, tab, part, alert, day } = button.dataset;
+    const { do: act, layer, tab, part, alert, day, ride } = button.dataset;
     if (layer) this.#map?.toggle(layer);
     else if (tab) { this.#tab = tab; this.#render(); }
     else if (part) { this.#part = part; this.#render(); }
     else if (alert) { this.alert = alert; this.#$('.page').scrollTop = 0; this.#tell('alert-opened', alert); }
     else if (day) this.#openDay(Number(day));
+    else if (ride) this.#openRide(ride);
+    else if (act === 'back' && this.#ride) this.#openRide(null);
     else if (act === 'back' && this.#day) this.#openDay(null);
     else if (act === 'back') { this.alert = null; this.#tell('alert-closed'); }
     else if (act === 'reload') { this.#load(); this.#map?.refresh(); }
