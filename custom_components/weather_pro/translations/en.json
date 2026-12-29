@@ -23,5 +23,11 @@
         "data": { "watched": "Windows, doors and garages to watch" }
       }
     }
+  },
+  "services": {
+    "briefing": {
+      "name": "Briefing for each person",
+      "description": "Returns the weather where each person is now, with texts ready for a notification and the actions that reach their phones."
+    }
   }
 }

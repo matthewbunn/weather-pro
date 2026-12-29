@@ -200,9 +200,22 @@ export function dayLine(data, now, clock) {
 }
 
 /** "Rain in about 20 min. Kitchen window is open." */
-export function houseWords(house, kind = 'Rain') {
+export function houseWords(house, kind = 'Rain', home = true) {
+  // The windows are at home, also when the rest of the page is about another place.
+  if (!home) kind = 'At home: rain or snow';
   const when = house.wet_in > 0 ? `${kind} in about ${Math.max(5, Math.round(house.wet_in / 5) * 5)} min` : `${kind} now`;
   const { open } = house;
   const what = open.length === 1 ? `${open[0]} is open` : `${open.length} are open: ${open.join(', ')}`;
   return { when, what };
+}
+
+const QUIET_SECONDS = 1800;
+const OLD_SECONDS = 3 * 3600;
+
+/** How long ago the phone said where it is, when that is worth knowing: `text` and whether it is `old`. */
+export function seenWords(place, now) {
+  const ago = place.seen ? now - place.seen : 0;
+  if (place.home !== false || ago < QUIET_SECONDS) return null;
+  const text = ago < 5400 ? `${Math.round(ago / 60)} min` : ago < 129600 ? `${Math.round(ago / 3600)} hours` : `${Math.round(ago / 86400)} days`;
+  return { text, old: ago >= OLD_SECONDS };
 }

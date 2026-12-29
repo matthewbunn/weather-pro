@@ -1,13 +1,25 @@
 """Weather Pro: a full-screen weather app, in the menu and on the home screen."""
 
 from homeassistant.components import frontend, panel_custom
-from homeassistant.core import HomeAssistant
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+)
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
 from .const import APP_PATH, DOMAIN, PANEL_PATH
-from .coordinator import WeatherProConfigEntry, WeatherProCoordinator
+from .coordinator import (
+    WeatherProConfigEntry,
+    WeatherProCoordinator,
+    async_forget_people,
+)
+from .people import person_of
 from .vehicles import GARAGE, Garage
 from .views import AppView, DataView, GridView, VehiclesView, load_app_files
 
@@ -24,17 +36,39 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.http.register_view(VehiclesView())
     hass.data[GARAGE] = Garage(hass)
     await hass.data[GARAGE].async_load()
+
+    async def briefing(call: ServiceCall) -> ServiceResponse:
+        """Return the weather where each person is, in words. Only administrators get all."""
+        entries = hass.config_entries.async_loaded_entries(DOMAIN)
+        if not entries:
+            raise ServiceValidationError("Weather Pro is not running")
+        found = entries[0].runtime_data.briefings()
+        user_id = call.context.user_id
+        user = await hass.auth.async_get_user(user_id) if user_id else None
+        if user and not user.is_admin:
+            mine = person_of(hass, user_id)
+            found = [one for one in found if one["person"] == mine]
+        return {"people": found}
+
+    hass.services.async_register(
+        DOMAIN, "briefing", briefing, supports_response=SupportsResponse.ONLY
+    )
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: WeatherProConfigEntry) -> bool:
     """Start reading the weather and add the app to the menu."""
     coordinator = WeatherProCoordinator(hass, entry)
-    await coordinator.async_load_seen()
+    await coordinator.async_load()
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     # Keeps the refresh going, so new alerts are noticed with no app open.
     entry.async_on_unload(coordinator.async_add_listener(lambda: None))
+
+    tracked = async_track_state_change_filtered(
+        hass, TrackStates(False, set(), {"person"}), coordinator.async_person_changed
+    )
+    entry.async_on_unload(tracked.async_remove)
 
     integration = await async_get_integration(hass, DOMAIN)
     await panel_custom.async_register_panel(
@@ -56,5 +90,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: WeatherProConfigEntry) 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: WeatherProConfigEntry) -> None:
-    """Forget the vehicles."""
+    """Forget the vehicles, and where everybody was."""
     await hass.data[GARAGE].async_forget()
+    await async_forget_people(hass)

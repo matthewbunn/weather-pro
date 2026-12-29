@@ -3,7 +3,7 @@
 import { icon } from './icons.js';
 import { WeatherMap } from './map.js';
 import {
-  airWords, alertParts, clocks, compass, dayLine, dayParts, escape, hoursOf, houseWords, iceWords, nowWords, rainBars, skyIcon,
+  airWords, alertParts, clocks, compass, dayLine, dayParts, escape, hoursOf, houseWords, iceWords, nowWords, rainBars, seenWords, skyIcon,
   skyWords, snowDays, snowWords, soonWords, until, uvWords, wetWords,
 } from './words.js';
 
@@ -268,7 +268,7 @@ class WeatherProApp extends HTMLElement {
         <div class="zoom">
           <button type="button" class="glass" data-do="in" aria-label="Zoom in">${icon('plus')}</button>
           <button type="button" class="glass" data-do="out" aria-label="Zoom out">${icon('minus')}</button>
-          <button type="button" class="glass" data-do="home" aria-label="Back to home">${icon('crosshairs-gps')}</button></div>
+          <button type="button" class="glass" data-do="home" aria-label="Back to where you are">${icon('crosshairs-gps')}</button></div>
         <div class="lower"><div class="time"><input type="range" min="0" step="1" aria-label="Radar time"></div><div class="layers">${LAYERS.map(([id, name]) =>
           `<button type="button" class="glass" data-layer="${id}">${name}</button>`).join('')}</div>
           <div class="keys"><span class="legend"></span><span class="credit">NEXRAD/IEM · Esri · Open-Meteo</span></div></div>
@@ -380,6 +380,7 @@ class WeatherProApp extends HTMLElement {
     const age = now - data.updated;
     const stale = age > STALE_SECONDS;
     const line = stale ? '' : dayLine(data, now, clock);
+    const seen = seenWords(data.place, now);
     this.#$('.place').textContent = data.place.name;
     this.#put('.head', `<div class="now"><div class="degrees">${deg(c.temperature_2m)}</div><div>
       <div class="sky">${escape(nowWords(c, metric))}</div>
@@ -387,6 +388,7 @@ class WeatherProApp extends HTMLElement {
       <div class="sub">High ${deg(today.temperature_2m_max)} · Low ${deg(today.temperature_2m_min)} · Feels ${deg(c.apparent_temperature)}</div></div></div>
       ${line ? `<p class="line">${escape(line)}</p>` : ''}
       ${stale || this.#failed ? `<button type="button" class="note" data-do="reload">${icon('refresh')}${stale ? 'This is old weather.' : 'No connection just now.'} Tap to try again.</button>` : ''}
+      ${seen ? `<div class="${seen.old ? 'note' : 'sub'}">${seen.old ? icon('crosshairs-gps') : ''}Your phone was here ${escape(seen.text)} ago.${seen.old ? ' You may have moved since.' : ''}</div>` : ''}
       ${data.alerts_ok ? '' : `<div class="note">${icon('alert')}Alerts can’t be checked right now.</div>`}`);
     const live = this.#liveAlerts();
     this.#put('.alerts', live.map((a) => `<button type="button" class="alert ${escape(a.severity)}" data-alert="${escape(a.id)}">${icon('alert')}
@@ -420,7 +422,7 @@ class WeatherProApp extends HTMLElement {
     let box = '';
     // Kept weather may name a window that was closed long ago.
     if (house && !stale && !this.#failed) {
-      const { when, what } = houseWords(house, kind);
+      const { when, what } = houseWords(house, kind, this.#data.place.home !== false);
       box = `<div class="house">${icon('window-open')}<span><b>${escape(what)}</b><span>${escape(when)}</span></span></div>`;
     }
     this.#put('.housebox', box);
@@ -720,7 +722,7 @@ class WeatherProApp extends HTMLElement {
     const a = this.#data.alerts.find((one) => one.id === this.#alert) ?? this.#data.alerts.find((one) => one.replaces.includes(this.#alert));
     const back = `<button type="button" class="back" data-do="back">${icon('arrow-left')}Weather</button>`;
     if (!a) {
-      this.#put('.page', `${back}<div class="empty">This alert is over.</div>`);
+      this.#put('.page', `${back}<div class="empty">This alert is over, or it is not for where you are now.</div>`);
       return;
     }
     const part = (title, text, kind = '') => (text ? `<section class="${kind}"><h2>${escape(title)}</h2><p>${escape(text)}</p></section>` : '');
@@ -735,7 +737,7 @@ class WeatherProApp extends HTMLElement {
   // Map
 
   #startMap() {
-    if (this.#map) this.#map.run = this.#data.radar_run;
+    if (this.#map) { this.#map.run = this.#data.radar_run; this.#map.place = this.#data.place; }
     if (this.#map || !this.isConnected) return;
     const map = this.#map = new WeatherMap(this.#$('.map'), {
       place: this.#data.place,

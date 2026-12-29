@@ -1,0 +1,63 @@
+blueprint:
+  name: Weather Pro morning briefing
+  description: >-
+    Sends everybody the day where they are now, with the advice for their own vehicles.
+  domain: automation
+  author: matthewbunn
+  source_url: https://github.com/matthewbunn/weather-pro/blob/main/blueprints/automation/weather_pro/briefing.yaml
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    at:
+      name: Time
+      default: "06:45:00"
+      selector:
+        time:
+    people:
+      name: Who gets it
+      description: Leave it empty for everybody.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: person
+    only_umbrella:
+      name: Only when rain is likely in the next hours
+      description: Turns this into an umbrella reminder.
+      default: false
+      selector:
+        boolean:
+triggers:
+  - trigger: time
+    at: !input at
+variables:
+  people: !input people
+  only_umbrella: !input only_umbrella
+actions:
+  - action: weather_pro.briefing
+    response_variable: found
+  - repeat:
+      for_each: >-
+        {% set ns = namespace(out=[]) %}
+        {% for one in found.people if (not people or one.person in people) and (one.umbrella or not only_umbrella) %}
+          {% for phone in one.phones %}
+            {% set ns.out = ns.out + [{'phone': phone, 'one': one}] %}
+          {% endfor %}
+        {% endfor %}
+        {{ ns.out }}
+      sequence:
+        - action: "{{ repeat.item.phone }}"
+          continue_on_error: true
+          data:
+            title: "{{ 'Take an umbrella' if only_umbrella else 'Today' }}: {{ repeat.item.one.place }}"
+            message: >-
+              {% if only_umbrella %}Rain chance is {{ repeat.item.one.chance_2h }}% in the next 2 hours, {{ repeat.item.one.chance_4h }}% in the next 4.{% else %}{{ repeat.item.one.message }}{% endif %}
+            data:
+              group: weather
+              tag: "{{ 'weather-pro-umbrella' if only_umbrella else 'weather-pro-briefing' }}"
+              url: "{{ repeat.item.one.url }}"
+              clickAction: "{{ repeat.item.one.url }}"
+              push:
+                interruption-level: time-sensitive
+mode: single
