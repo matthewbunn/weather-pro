@@ -28,6 +28,7 @@ class WeatherProPanel extends HTMLElement {
     });
     this.#app.addEventListener('alert-opened', (event) => this.#go(`/alert/${event.detail}`, false));
     this.#app.addEventListener('alert-closed', () => this.#go('', true));
+    this.#app.addEventListener('section-opened', (event) => this.#go(event.detail === 'driving' ? '/driving' : '', true));
     root.append(this.#header, this.#app);
   }
 
@@ -40,10 +41,11 @@ class WeatherProPanel extends HTMLElement {
 
   set narrow(narrow) { this.#narrow = narrow; this.#placeHeader(); }
 
-  /** A tapped notification lands here with /alert/<id>. */
+  /** A tapped notification lands here with /alert/<id> or /driving. */
   set route(route) {
     const [, page, id] = (route?.path ?? '').split('/');
     this.#app.alert = page === 'alert' && id ? decodeURIComponent(id) : null;
+    if (page !== 'alert') this.#app.section = page === 'driving' ? 'driving' : 'weather';
   }
 
   #go(path, replace) {
