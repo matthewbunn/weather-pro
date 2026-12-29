@@ -11,6 +11,8 @@ const RADAR_OPACITY = 0.75;
 const FRAME_MS = 700;
 const LAST_FRAME_MS = 1800;
 const LOAD_LIMIT_MS = 20000;
+const GRID_MS = 1800000;
+const SETTLE_MS = 600; // after the last move, before the new area is read
 const HOUR_KMH = 1.609;
 
 // Degrees Celsius to red, green, blue.
@@ -47,7 +49,7 @@ export class WeatherMap {
   at = 0; // the picture shown, in minutes from now
   run = null; // when the forecast radar was started, in seconds
   #time; #box; #map; #onChange; #getGrid; #place; #metric;
-  #frames = new Map(); #grid = null; #gridAt = 0; #gridAsk = null;
+  #frames = new Map(); #grid = null; #gridAt = 0; #gridAsk = null; #short = false; #settle = 0;
   #temp; #wind; #particles = []; #frameAsk = 0; #timer = 0; #cities; #loading = false;
 
   constructor(box, { place, metric, run, time, getGrid, onChange }) {
@@ -75,12 +77,20 @@ export class WeatherMap {
     this.#wind = this.#canvas('wind');
     this.#map.on('move zoom resize', () => this.#drawTemp());
     this.#map.on('zoomend', () => this.#drawCities());
+    this.#map.on('moveend resize', () => {
+      // The world repeats sideways, and everything drawn is only on the first one.
+      const center = this.#map.getCenter();
+      if (Math.abs(center.lng) > 180) { this.#map.setView(center.wrap(), undefined, { animate: false }); return; }
+      clearTimeout(this.#settle);
+      this.#settle = setTimeout(() => { if (this.#wantsGrid) this.#needGrid(); }, SETTLE_MS);
+    });
     this.#map.on('movestart zoomstart', () => { this.#particles = []; });
     this.#showFrame(0);
   }
 
   stop() {
     this.pause();
+    clearTimeout(this.#settle);
     cancelAnimationFrame(this.#frameAsk);
     this.#map?.remove();
     this.#map = null;
@@ -95,7 +105,7 @@ export class WeatherMap {
     if (!this.#map || this.playing || this.#loading) return;
     this.#dropFrames();
     if (this.layers.radar) this.#showFrame(this.steps.includes(this.at) ? this.at : 0);
-    if (this.layers.wind || this.layers.temp || this.layers.cities) this.#needGrid();
+    if (this.#wantsGrid) this.#needGrid();
   }
 
   toggle(name) {
@@ -224,17 +234,49 @@ export class WeatherMap {
 
   // Wind, temperature and cities
 
-  async #needGrid() {
-    if (this.#grid && Date.now() - this.#gridAt < 1800000) return;
-    this.#gridAsk ??= this.#getGrid().then((grid) => {
-      this.#grid = grid;
-      this.#gridAt = Date.now();
-    }).catch(() => {}).finally(() => { this.#gridAsk = null; });
-    await this.#gridAsk;
-    if (this.#map) { this.#drawAll(); this.#onChange(); }
+  get #wantsGrid() { return this.layers.wind || this.layers.temp || this.layers.cities; }
+
+  /** What the map shows, inside the world; null when it is all beyond the edge. */
+  get #view() {
+    const box = this.#map.getBounds();
+    const clamp = (value, most) => Math.min(most, Math.max(-most, value));
+    const view = { south: clamp(box.getSouth(), 90), west: clamp(box.getWest(), 180), north: clamp(box.getNorth(), 90), east: clamp(box.getEast(), 180) };
+    return view.south < view.north && view.west < view.east ? view : null;
   }
 
-  get missing() { return !this.#grid && !this.#gridAsk && (this.layers.wind || this.layers.temp || this.layers.cities); }
+  /** Whether the known points lie under the whole view, and near enough together for it. */
+  #covers(view) {
+    const g = this.#grid;
+    if (!g || g.south > view.south || g.west > view.west || g.north < view.north || g.east < view.east) return false;
+    return (g.north - g.south) / (g.rows - 1) <= Math.max(1, (view.north - view.south) / 4);
+  }
+
+  async #needGrid() {
+    if (this.#gridAsk) return; // looks again when the answer is in
+    const view = this.#view;
+    if (!view || (this.#covers(view) && Date.now() - this.#gridAt < GRID_MS)) { this.#short = false; this.#onChange(); return; }
+    // The old area stays on the map until the new one is there.
+    this.#gridAsk = this.#getGrid(view).then((grid) => {
+      this.#grid = grid;
+      this.#gridAt = Date.now();
+      this.#short = false;
+    }).catch(() => { this.#short = !this.#grid || !this.#covers(view); }).finally(() => { this.#gridAsk = null; });
+    this.#onChange();
+    await this.#gridAsk;
+    if (!this.#map) return;
+    this.#drawAll();
+    this.#onChange();
+    const after = this.#view;
+    const moved = after && Object.keys(view).some((side) => Math.abs(view[side] - after[side]) > 1e-6);
+    if (moved && this.#wantsGrid) this.#needGrid();
+  }
+
+  /** The layers do not fill the view: "loading", "missing" or nothing to say. */
+  get gridState() {
+    if (!this.#wantsGrid) return '';
+    if (this.#gridAsk) return 'loading';
+    return this.#short ? 'missing' : '';
+  }
 
   /** Temperature, and wind as east and north parts, between the known points. */
   #at(lat, lon) {

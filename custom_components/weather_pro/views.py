@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import APP_PATH, DOMAIN
 from .coordinator import WeatherProCoordinator
+from .sources import Box
 
 TYPES = {
     ".html": "text/html",
@@ -99,7 +100,19 @@ class GridView(HomeAssistantView):
 
     async def get(self, request: web.Request) -> web.Response:
         """Return the layers, or say that there are none now."""
-        grid = await _coordinator(request.app[KEY_HASS]).async_grid()
+        view = None
+        if request.query:
+            try:
+                view = Box(*(float(request.query[side]) for side in Box._fields))
+            except (KeyError, ValueError):
+                raise web.HTTPBadRequest from None
+            # Written so that "nan" fails too.
+            if not (
+                -90 <= view.south < view.north <= 90
+                and -180 <= view.west < view.east <= 180
+            ):
+                raise web.HTTPBadRequest
+        grid = await _coordinator(request.app[KEY_HASS]).async_grid(view)
         if grid is None:
             return self.json_message("The map's weather is not available now", 503)
         return self.json(grid)

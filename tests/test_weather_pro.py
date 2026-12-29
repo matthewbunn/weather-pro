@@ -181,3 +181,37 @@ async def test_amounts_belong_to_the_time_after_each_step():
     ]
     assert found["yesterday"]["time"] == now - 86400
     assert [day["time"] for day in found["daily"]] == [now]
+
+
+async def test_the_map_is_read_where_it_is_looked_at(hass, sources, hass_client):
+    """The view is covered, kept, and never costs the forecast its share."""
+    client = await hass_client()
+    read = []
+
+    async def answer(session, area, metric):
+        read.append(area)
+        return {**area.box._asdict()}
+
+    async def look(south, west, north, east):
+        url = f"/api/weather_pro/grid?south={south}&west={west}&north={north}&east={east}"
+        got = await client.get(url)
+        return got.status, await got.json() if got.status == 200 else None
+
+    with patch.object(services, "grid", answer):
+        assert (await look(0.5, 1.5, 1.5, 2.5))[1]["north"] == 3.6  # around the home
+        view = (28, -95, 48, -65)  # the eastern United States on a phone
+        _, found = await look(*view)
+        assert services.Box(**found).covers(services.Box(*view))
+        assert read[1].rows * read[1].cols <= 130
+        assert read[1].step <= 4
+        assert 10 <= len(read[1].cities) <= 24
+        await look(29, -94, 48, -66)
+        assert len(read) == 2  # a small move costs nothing
+        await look(40, -76, 41, -75)
+        assert len(read) == 3  # a close look is read finer
+        assert read[2].step == 0.5
+        assert (await look(-85, -180, 85, 180))[0] == 200
+        with patch("custom_components.weather_pro.coordinator.PLACES_A_DAY", 0):
+            assert (await look(50, 0, 51, 1))[0] == 503
+    for wrong in ((5, 0, 1, 1), ("nan", 0, 1, 1), (0, 0, 1, 500)):
+        assert (await look(*wrong))[0] == 400

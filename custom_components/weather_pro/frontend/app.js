@@ -574,7 +574,7 @@ class WeatherProApp extends HTMLElement {
       metric: this.#data.metric,
       run: this.#data.radar_run,
       time: (seconds) => clocks(this.#data.tz).time(seconds),
-      getGrid: () => (this.#get ? this.#get('weather_pro/grid') : Promise.reject(new Error('signed out'))),
+      getGrid: (view) => (this.#get ? this.#get(`weather_pro/grid?${new URLSearchParams(view)}`) : Promise.reject(new Error('signed out'))),
       onChange: () => this.#renderMapButtons(),
     });
     this.#mapAt = Date.now();
@@ -596,7 +596,8 @@ class WeatherProApp extends HTMLElement {
     slider.setAttribute('aria-valuetext', this.#map?.radarLabel ?? '');
     slider.style.setProperty('--now', `${steps.length ? steps.indexOf(0) / (steps.length - 1) * 100 : 100}%`);
     const on = ['radar', 'temp', 'wind'].filter((name) => layers[name]).slice(0, this.#wide ? 3 : 2);
-    this.#put('.legend', this.#map?.missing ? 'Map layer not available now' : `<span class="keys" style="padding:0">${on.map((name) => {
+    const state = this.#map?.gridState;
+    this.#put('.legend', state ? (state === 'loading' ? 'Loading this area…' : 'No wind or temperature for this area now') : `<span class="keys" style="padding:0">${on.map((name) => {
       const [from, to, colors] = LEGENDS[name];
       const ends = name === 'temp' && this.#data?.metric ? ['-15°', '38°'] : [from, to];
       return `<span class="key">${ends[0]}<i style="background:linear-gradient(90deg,${colors})"></i>${ends[1]}</span>`;

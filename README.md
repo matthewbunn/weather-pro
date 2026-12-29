@@ -65,6 +65,7 @@ For a notification, use the event `weather_pro_open_in_rain`. It carries `names`
 - **Do not rely on this alone in dangerous weather.** Keep the emergency alerts of your phone on.
 - The yellow part of the radar slider is a forecast, not a measurement. It can be wrong about where and when.
 - Snow totals are official for about the next three days. After that, and outside the United States, they come from the forecast model, which does not give ice.
+- Wind, temperature and cities follow the map wherever you move it. A very busy day of moving around can use up the free service's share for the map; the forecast itself keeps going.
 - Radar covers the contiguous United States, alerts all of the United States. The forecast works everywhere.
 - **Privacy:** the place is rounded to about half a mile before it is sent to the weather services. The map pictures are loaded by your phone, so those servers see roughly which area you look at. Your weather is only shown after signing in to Home Assistant.
 
