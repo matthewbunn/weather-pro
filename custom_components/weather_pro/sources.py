@@ -5,8 +5,9 @@ The place is rounded to two decimals (about half a mile) before it leaves the ho
 
 import asyncio
 from datetime import datetime, timedelta
+import math
 import re
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import quote
 
 import aiohttp
@@ -42,6 +43,11 @@ GRID_COLS = 11
 # Degrees each way: enough for the map on a wide desktop screen.
 GRID_LAT = 2.6
 GRID_LON = 4.5
+# The rest of the map: degrees between points, as fine as the number of points allows.
+STEPS = (0.5, 1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 45)
+AREA_POINTS = 130
+AREA_CITIES = 24
+MARGIN = 0.15
 
 SEVERITY = {"Extreme": 0, "Severe": 1, "Moderate": 2, "Minor": 3}
 
@@ -225,25 +231,83 @@ async def alerts(
     return found
 
 
-async def grid(
-    session: aiohttp.ClientSession,
-    lat: float,
-    lon: float,
-    metric: bool,
-    cities: list[list],
-) -> dict[str, Any]:
-    """Read wind and temperature around the place, for the map's layers."""
+class Box(NamedTuple):
+    """A part of the map, in degrees."""
+
+    south: float
+    west: float
+    north: float
+    east: float
+
+    def covers(self, other: Box) -> bool:
+        """Tell if the other part lies inside this one."""
+        return (
+            self.south <= other.south
+            and self.west <= other.west
+            and self.north >= other.north
+            and self.east >= other.east
+        )
+
+
+class Area(NamedTuple):
+    """Where to read the weather for a part of the map."""
+
+    box: Box
+    rows: int
+    cols: int
+    cities: list[list]
+
+    @property
+    def step(self) -> float:
+        """Degrees between two rows."""
+        return (self.box.north - self.box.south) / (self.rows - 1)
+
+    @property
+    def cost(self) -> int:
+        """Open-Meteo counts every place."""
+        return self.rows * self.cols + len(self.cities)
+
+
+def home_area(lat: float, lon: float, cities: list[list]) -> Area:
+    """Return the finely read part around the home."""
     lat, lon = round(lat, 1), round(lon, 1)
-    south, west = lat - GRID_LAT, lon - GRID_LON
+    box = Box(lat - GRID_LAT, lon - GRID_LON, lat + GRID_LAT, lon + GRID_LON)
+    return Area(box, GRID_ROWS, GRID_COLS, nearby(cities, lat, lon))
+
+
+def view_area(view: Box, cities: list[list]) -> Area:
+    """Return an area a bit wider than what is shown, with rows farther apart the wider it is."""
+    tall, wide = view.north - view.south, view.east - view.west
+    south, north = view.south - tall * MARGIN, view.north + tall * MARGIN
+    west, east = view.west - wide * MARGIN, view.east + wide * MARGIN
+    for step in STEPS:
+        # On whole steps, so that two people looking at one region share an answer.
+        box = Box(
+            max(-90, math.floor(south / step) * step),
+            max(-180, math.floor(west / step) * step),
+            min(90, math.ceil(north / step) * step),
+            min(180, math.ceil(east / step) * step),
+        )
+        rows = max(2, round((box.north - box.south) / step) + 1)
+        cols = max(2, round((box.east - box.west) / step) + 1)
+        if rows * cols <= AREA_POINTS:
+            break
+    return Area(box, rows, cols, spread(cities, box))
+
+
+async def grid(
+    session: aiohttp.ClientSession, area: Area, metric: bool
+) -> dict[str, Any]:
+    """Read wind and temperature in an area, for the map's layers."""
+    box, rows, cols, near = area
     points = [
         (
-            south + 2 * GRID_LAT * row / (GRID_ROWS - 1),
-            west + 2 * GRID_LON * col / (GRID_COLS - 1),
+            box.south + (box.north - box.south) * row / (rows - 1),
+            box.west + (box.east - box.west) * col / (cols - 1),
         )
-        for row in range(GRID_ROWS)
-        for col in range(GRID_COLS)
+        for row in range(rows)
+        for col in range(cols)
     ]
-    near = nearby(cities, lat, lon)
     everywhere = points + [(c[1], c[2]) for c in near]
     raw = await _get(
         session,
@@ -257,12 +321,9 @@ async def grid(
     )
     now = [place["current"] for place in raw]
     return {
-        "rows": GRID_ROWS,
-        "cols": GRID_COLS,
-        "south": south,
-        "north": lat + GRID_LAT,
-        "west": west,
-        "east": lon + GRID_LON,
+        **box._asdict(),
+        "rows": rows,
+        "cols": cols,
         "points": [
             [c["temperature_2m"], c["wind_speed_10m"], c["wind_direction_10m"]]
             for c in now[: len(points)]
@@ -272,6 +333,26 @@ async def grid(
             for c, w in zip(near, now[len(points) :], strict=True)
         ],
     }
+
+
+def _apart(city: list, picked: list[list], lat: float, lon: float) -> bool:
+    return all(abs(city[1] - p[1]) >= lat or abs(city[2] - p[2]) >= lon for p in picked)
+
+
+def spread(cities: list[list], box: Box) -> list[list]:
+    """Pick the biggest cities of an area, not too close together."""
+    lat, lon = (box.north - box.south) / 10, (box.east - box.west) / 8
+    picked: list[list] = []
+    for city in cities:  # Biggest first.
+        if len(picked) >= AREA_CITIES:
+            break
+        if (
+            box.south < city[1] < box.north
+            and box.west < city[2] < box.east
+            and _apart(city, picked, lat, lon)
+        ):
+            picked.append(city)
+    return picked
 
 
 def nearby(cities: list[list], lat: float, lon: float) -> list[list]:
@@ -286,10 +367,6 @@ def nearby(cities: list[list], lat: float, lon: float) -> list[list]:
                 break
             if abs(city[1] - lat) > reach_lat or abs(city[2] - lon) > reach_lon:
                 continue
-            if any(
-                abs(city[1] - p[1]) < apart and abs(city[2] - p[2]) < 2 * apart
-                for p in picked
-            ):
-                continue
-            picked.append(city)
+            if _apart(city, picked, apart, 2 * apart):
+                picked.append(city)
     return picked
