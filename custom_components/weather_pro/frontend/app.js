@@ -3,7 +3,8 @@
 import { icon } from './icons.js';
 import { WeatherMap } from './map.js';
 import {
-  airWords, alertParts, clocks, compass, dayParts, escape, nowWords, skyIcon, skyWords, soonWords, until, uvWords,
+  airWords, alertParts, clocks, compass, dayLine, dayParts, escape, hoursOf, houseWords, iceWords, nowWords, rainBars, skyIcon,
+  skyWords, snowDays, snowWords, soonWords, until, uvWords, wetWords,
 } from './words.js';
 
 const KEPT = 'weather-pro-last';
@@ -18,6 +19,7 @@ const LEGENDS = {
 };
 
 const HINT = matchMedia('(hover: hover)').matches ? 'Point at the chart to read it' : 'Touch the chart to read it';
+const tile = (name, value, more = '') => `<div class="tile"><small>${name}</small><b>${value} <small>${more}</small></b></div>`;
 const deg = (value) => (value == null ? '–' : `${Math.round(value)}°`);
 
 const STYLE = `
@@ -53,6 +55,14 @@ button:focus-visible, a:focus-visible { outline: 2px solid #67e8f9; outline-offs
 .key i { width: 54px; height: 6px; border-radius: 3px; }
 .zoom { position: absolute; z-index: 500; right: var(--side); bottom: 104px; display: grid; gap: 8px; }
 .zoom button { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; }
+.time { margin: 0 calc(var(--side) + 60px) 0 var(--side); height: 44px; display: flex; align-items: center; pointer-events: auto; }
+.time input { -webkit-appearance: none; appearance: none; width: 100%; height: 44px; margin: 0; background: none; cursor: pointer; touch-action: none; }
+.time input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #cbd5e1 var(--now), #fbbf24 var(--now)); box-shadow: 0 0 6px rgba(0, 0, 0, .7); }
+.time input::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #cbd5e1 var(--now), #fbbf24 var(--now)); }
+.time input::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -8px; border-radius: 50%; background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, .7); }
+.time input::-moz-range-thumb { width: 22px; height: 22px; border: 0; border-radius: 50%; background: #fff; }
+.time input:focus-visible { outline: 2px solid #67e8f9; border-radius: 12px; }
+.play.coming { color: #fcd34d; border-color: rgba(251, 191, 36, .7); }
 .credit { margin-left: auto; font-size: 9px; color: rgba(255, 255, 255, .75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .low .lower, .low .zoom, .snug [data-do=in], .snug [data-do=out] { display: none; }
 
@@ -75,6 +85,22 @@ button:focus-visible, a:focus-visible { outline: 2px solid #67e8f9; outline-offs
 .alert b { display: block; font-size: 15px; }
 .alert span span { font-size: 13px; color: #cdd7e4; }
 .Extreme { --tone: #f472b6; } .Severe { --tone: #f87171; } .Moderate { --tone: #fb923c; } .Minor, .Unknown { --tone: #facc15; }
+.line { margin: 10px 0 0; font-size: 15px; line-height: 1.4; color: #cffafe; }
+.house { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 10px 12px; border-radius: 14px; background: rgba(56, 189, 248, .16); border: 1px solid rgba(56, 189, 248, .55); }
+.house .icon { color: #7dd3fc; }
+.house b { display: block; font-size: 15px; }
+.house span span { font-size: 13px; color: #cdd7e4; }
+.card { margin-top: 12px; padding: 12px; border-radius: 14px; background: rgba(255, 255, 255, .06); }
+.card header { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.bars { display: flex; align-items: flex-end; gap: 4px; height: 56px; margin-top: 8px; border-bottom: 1px solid rgba(255, 255, 255, .2); }
+.bars i { flex: 1; border-radius: 3px 3px 0 0; background: #38bdf8; }
+.ends { display: flex; justify-content: space-between; margin-top: 5px; font-size: 12px; color: var(--muted); }
+.fall { display: flex; gap: 6px; margin-top: 8px; }
+.fall div { flex: 1; min-width: 0; text-align: center; font-size: 12px; color: var(--muted); }
+.fall b { display: block; font-size: 15px; color: #fff; white-space: nowrap; }
+.fall span { display: flex; align-items: flex-end; height: 40px; margin: 4px 0; }
+.fall i { width: 100%; max-width: 34px; margin: 0 auto; min-height: 1px; border-radius: 4px 4px 0 0; background: linear-gradient(#f0f9ff, #7dd3fc); }
+.icy { margin: 8px 0 0; font-size: 13px; color: #fcd34d; }
 .strip { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 12px calc(-1 * var(--side)) 0; padding: 0 var(--side); }
 .strip::-webkit-scrollbar { display: none; }
 .tile { flex: none; min-width: 96px; padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, .06); }
@@ -93,7 +119,9 @@ button:focus-visible, a:focus-visible { outline: 2px solid #67e8f9; outline-offs
 .hour { flex: none; width: 64px; padding: 10px 4px; border-radius: 14px; background: rgba(255, 255, 255, .06); display: grid; gap: 5px; justify-items: center; font-size: 12px; color: var(--muted); }
 .hour b { font-size: 17px; color: #fff; }
 .wet { color: #7dd3fc; font-weight: 600; min-height: 15px; }
-.day { display: grid; grid-template-columns: 78px 24px 44px 36px 1fr 36px; align-items: center; gap: 8px; min-height: 48px; font-size: 15px; border-bottom: 1px solid rgba(255, 255, 255, .07); }
+.day { width: 100%; text-align: left; display: grid; grid-template-columns: 70px 24px 44px 36px 1fr 36px 16px; align-items: center; gap: 8px; min-height: 48px; font-size: 15px; border-bottom: 1px solid rgba(255, 255, 255, .07); }
+.day .icon:last-child { width: 16px; height: 16px; opacity: .6; }
+.day .wet small { display: block; font-size: 12px; color: #f0f9ff; }
 .day .low-t { color: var(--muted); text-align: right; }
 .range { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .1); position: relative; }
 .range i { position: absolute; inset: 0 var(--r) 0 var(--l); border-radius: 3px; background: linear-gradient(90deg, #38bdf8, #fbbf24); }
@@ -110,6 +138,12 @@ button:focus-visible, a:focus-visible { outline: 2px solid #67e8f9; outline-offs
 .hero .icon { width: 32px; height: 32px; color: var(--tone); }
 .hero h1 { margin: 8px 0 4px; font-size: 26px; }
 .hero p { margin: 0; color: #dbe4f0; }
+.daytop { display: flex; align-items: center; gap: 14px; }
+.daytop > .icon { width: 52px; height: 52px; }
+.daytop h1 { margin: 0; font-size: 26px; }
+.daytop p { margin: 2px 0 0; color: #cdd7e4; }
+.page .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+.page .tile { min-width: 0; }
 .page section { margin-top: 18px; }
 .page section p { margin: 4px 0 0; font-size: 16px; line-height: 1.5; }
 h2 { margin: 0; }
@@ -134,14 +168,19 @@ h2 { margin: 0; }
 :host(.wide) .tabs { display: none; }
 :host(.wide) .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); margin: 12px 0 0; padding: 0; }
 :host(.wide) .tile { min-width: 0; }
-:host(.wide) .daysbox { margin-top: 18px; }
+:host(.wide) .daysbox { margin-top: 12px; }
+/* The days stay in sight when snow, rain and warnings need room above them. */
+:host(.wide) .scroll { display: flex; flex-direction: column; }
+:host(.wide) .scroll > * { flex: none; }
+:host(.wide) .scroll > .tiles { order: 1; }
+:host(.wide) .scroll > .foot { order: 2; }
 :host(.wide) .degrees { font-size: 84px; }
 :host(.wide) .sky { font-size: 20px; }
 :host(.wide) .lower { bottom: 12px; }
 :host(.wide) .zoom { bottom: 24px; }
 :host(.wide) .credit { margin-right: 60px; font-size: 11px; }
 :host(.wide) .chart { margin-top: 0; cursor: crosshair; }
-:host(.wide) .chart .read { position: absolute; right: 0; top: -38px; }
+:host(.wide) .chartbox .read { position: absolute; right: 0; top: -38px; }
 :host(.wide) .hoursbox .strip { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .3) transparent; padding-bottom: 8px; margin-top: 4px; }
 :host(.wide) .hoursbox .strip::-webkit-scrollbar { display: block; height: 6px; }
 :host(.wide) .hoursbox .strip::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .3); border-radius: 3px; }
@@ -149,6 +188,7 @@ h2 { margin: 0; }
 @media (hover: hover) {
   .glass:hover, .chips button:hover, .tabs button:hover, .foot button:hover, .back:hover { filter: brightness(1.35); }
   .layers button[aria-pressed=true]:hover, .official:hover { filter: brightness(1.1); }
+  .day:hover { background: rgba(255, 255, 255, .05); }
   .alert:hover { background: color-mix(in srgb, var(--tone) 30%, #0d1422); }
 }
 @media (prefers-reduced-motion: reduce) { .page { animation: none; } :host(.slide) .sheet, :host(.slide) .mapbox { transition: none; } }
@@ -156,7 +196,7 @@ h2 { margin: 0; }
 
 class WeatherProApp extends HTMLElement {
   #root; #get = null; #data = null; #failed = false; #map = null; #timer = 0; #tab = 'chart'; #part = ''; #wide = false; #tall = false;
-  #alert = null; #snap = 1; #dragging = false; #size; #points = []; #asking = null; #soon = 0;
+  #alert = null; #day = null; #snap = 1; #dragging = false; #size; #asking = null; #soon = 0;
 
   constructor() {
     super();
@@ -172,17 +212,18 @@ class WeatherProApp extends HTMLElement {
           <button type="button" class="glass" data-do="in" aria-label="Zoom in">${icon('plus')}</button>
           <button type="button" class="glass" data-do="out" aria-label="Zoom out">${icon('minus')}</button>
           <button type="button" class="glass" data-do="home" aria-label="Back to home">${icon('crosshairs-gps')}</button></div>
-        <div class="lower"><div class="layers">${LAYERS.map(([id, name]) =>
+        <div class="lower"><div class="time"><input type="range" min="0" step="1" aria-label="Radar time"></div><div class="layers">${LAYERS.map(([id, name]) =>
           `<button type="button" class="glass" data-layer="${id}">${name}</button>`).join('')}</div>
           <div class="keys"><span class="legend"></span><span class="credit">NEXRAD/IEM · Esri · Open-Meteo</span></div></div>
       </div>
       <div class="sheet"><button type="button" class="handle" aria-label="Resize the map"></button>
-        <div class="scroll"><div class="head"></div><div class="alerts"></div><div class="strip tiles"></div>
+        <div class="scroll"><div class="head"></div><div class="alerts"></div><div class="housebox"></div><div class="rainbox"></div><div class="snowbox"></div><div class="strip tiles"></div>
           <div class="tabs" role="tablist">${[['chart', 'Chart'], ['hours', 'Hourly'], ['days', '8 days']].map(([id, name]) =>
             `<button type="button" role="tab" data-tab="${id}">${name}</button>`).join('')}</div>
           <div class="dock"><div class="chartbox"></div><div class="hoursbox"></div></div><div class="daysbox"></div><div class="foot"></div></div></div>
       <div class="page" hidden></div>`;
     this.#root.addEventListener('click', (event) => this.#click(event));
+    this.#$('.time input').addEventListener('input', (event) => this.#map?.show(this.#map.steps[event.target.value]));
     // A mouse wheel only turns up and down, and these lists run sideways.
     this.#root.addEventListener('wheel', (event) => {
       const strip = event.target.closest('.strip');
@@ -216,14 +257,15 @@ class WeatherProApp extends HTMLElement {
   }
 
   #key = (event) => {
-    if (event.key === 'Escape' && this.#alert) { this.alert = null; this.#tell('alert-closed'); }
+    if (event.key !== 'Escape') return;
+    if (this.#alert) { this.alert = null; this.#tell('alert-closed'); } else if (this.#day) this.#openDay(null);
   };
 
   #wake = () => {
     if (document.hidden) return;
     // A phone that wakes up often has no network for a moment.
     clearTimeout(this.#soon);
-    this.#soon = setTimeout(() => { this.#load(); this.#map?.refresh(); }, 300);
+    this.#soon = setTimeout(() => { this.#load(); this.#map?.now(); this.#map?.refresh(); }, 300);
   };
 
   set get(get) { this.#get = get; this.#load(); }
@@ -232,7 +274,8 @@ class WeatherProApp extends HTMLElement {
   set alert(id) {
     if (id === this.#alert) return;
     this.#alert = id;
-    this.#renderAlert();
+    this.#day = null;
+    this.#renderPage();
   }
 
   async #load() {
@@ -278,19 +321,21 @@ class WeatherProApp extends HTMLElement {
     const today = data.daily.find((day) => clock.date(day.time) === clock.date(now)) ?? data.daily[0];
     const age = now - data.updated;
     const stale = age > STALE_SECONDS;
+    const line = stale ? '' : dayLine(data, now, clock);
     this.#$('.place').textContent = data.place.name;
     this.#put('.head', `<div class="now"><div class="degrees">${deg(c.temperature_2m)}</div><div>
       <div class="sky">${escape(nowWords(c, metric))}</div>
       <div class="sub">${escape(stale ? `Read ${until(data.updated, now, clock)}` : soonWords(data.minutely, now, metric, c.temperature_2m))}</div>
       <div class="sub">High ${deg(today.temperature_2m_max)} · Low ${deg(today.temperature_2m_min)} · Feels ${deg(c.apparent_temperature)}</div></div></div>
+      ${line ? `<p class="line">${escape(line)}</p>` : ''}
       ${stale || this.#failed ? `<button type="button" class="note" data-do="reload">${icon('refresh')}${stale ? 'This is old weather.' : 'No connection just now.'} Tap to try again.</button>` : ''}
       ${data.alerts_ok ? '' : `<div class="note">${icon('alert')}Alerts can’t be checked right now.</div>`}`);
     const live = this.#liveAlerts();
     this.#put('.alerts', live.map((a) => `<button type="button" class="alert ${escape(a.severity)}" data-alert="${escape(a.id)}">${icon('alert')}
       <span><b>${escape(a.event)}</b><span>${escape(this.#when(a, now, clock))}</span></span>${icon('chevron-right')}</button>`).join(''));
+    this.#renderExtras(now, clock, stale);
     const speed = metric ? 'km/h' : 'mph';
     const sun = [today.sunrise, today.sunset, data.daily[data.daily.indexOf(today) + 1]?.sunrise].find((time) => time > now);
-    const tile = (name, value, more = '') => `<div class="tile"><small>${name}</small><b>${value} <small>${more}</small></b></div>`;
     this.#put('.tiles', [
       tile('Wind', Math.round(c.wind_speed_10m), `${speed} ${compass(c.wind_direction_10m)}`),
       tile('Gusts', Math.round(c.wind_gusts_10m), speed),
@@ -305,9 +350,36 @@ class WeatherProApp extends HTMLElement {
     ].join(''));
     this.#renderBody(now, clock);
     this.#put('.foot', `<span>Updated ${escape(until(data.updated, now, clock))}</span><button type="button" data-do="reload">${icon('refresh')}Refresh</button>`);
-    this.#renderAlert();
+    this.#renderPage();
     this.#startMap();
     this.#renderMapButtons();
+  }
+
+  #renderExtras(now, clock, stale) {
+    const { house, metric, minutely, current } = this.#data;
+    const kind = wetWords(current.temperature_2m, metric);
+    let box = '';
+    // Kept weather may name a window that was closed long ago.
+    if (house && !stale && !this.#failed) {
+      const { when, what } = houseWords(house, kind);
+      box = `<div class="house">${icon('window-open')}<span><b>${escape(what)}</b><span>${escape(when)}</span></span></div>`;
+    }
+    this.#put('.housebox', box);
+    const bars = stale ? null : rainBars(minutely, now, metric);
+    this.#put('.rainbox', bars ? `<div class="card"><header><span>${kind}, next 2 hours</span></header>
+      <div class="bars" role="img" aria-label="${escape(soonWords(minutely, now, metric, current.temperature_2m))}">${bars.map((b) => `<i style="height:${Math.round(b.share * 100)}%"></i>`).join('')}</div>
+      <div class="ends"><span>Now</span><span>${clock.time(bars[Math.floor(bars.length / 2)].time)}</span><span>${clock.time(bars.at(-1).time + 900)}</span></div></div>` : '');
+    const falls = snowDays(this.#data, now);
+    const last = falls.findLastIndex((f) => snowWords(f.snow, metric) || iceWords(f.ice, metric));
+    if (last < 0) { this.#put('.snowbox', ''); return; }
+    const shown = falls.slice(0, Math.max(last + 1, 3));
+    const most = Math.max(...shown.map((f) => f.snow), metric ? 5 : 2);
+    const ice = shown.filter((f) => iceWords(f.ice, metric));
+    const total = snowWords(shown.reduce((sum, f) => sum + f.snow, 0), metric);
+    const name = (f) => (f === falls[0] ? 'Today' : clock.weekday(f.day.time));
+    this.#put('.snowbox', `<div class="card"><header><span>Snow still to come</span><span>${total ? `${total} in all` : ''}</span></header>
+      <div class="fall">${shown.map((f) => `<div><b>${snowWords(f.snow, metric) || '–'}</b><span><i style="height:${Math.round(f.snow / most * 100)}%"></i></span>${name(f)}</div>`).join('')}</div>
+      ${ice.length ? `<p class="icy">Ice: ${ice.map((f) => `${name(f)} ${iceWords(f.ice, metric)}`).join(', ')}</p>` : ''}</div>`);
   }
 
   #liveAlerts() {
@@ -321,18 +393,19 @@ class WeatherProApp extends HTMLElement {
   }
 
   #renderBody(now, clock) {
-    const { hourly, daily, current } = this.#data;
+    const { hourly, current, metric } = this.#data;
     // The hour that runs now comes first; the ones before it are over.
     const hours = hourly.filter((hour) => hour.time + 3600 > now);
     const show = (tab) => this.#wide || this.#tab === tab;
     if (!show('days')) this.#put('.daysbox', '');
     else {
-      const days = daily.filter((day) => day.time + 86400 > now);
+      const falls = snowDays(this.#data, now);
+      const days = falls.map((f) => f.day);
       const low = Math.min(...days.map((d) => d.temperature_2m_min));
       const span = Math.max(1, Math.max(...days.map((d) => d.temperature_2m_max)) - low);
-      this.#put('.daysbox', days.map((d, i) => `<div class="day"><b>${i ? clock.day(d.time) : 'Today'}</b><span title="${escape(skyWords(d.weather_code))}">${icon(skyIcon(d.weather_code))}</span>
-        <span class="wet">${d.precipitation_probability_max >= 10 ? `${Math.round(d.precipitation_probability_max)}%` : ''}</span><span class="low-t">${deg(d.temperature_2m_min)}</span>
-        <div class="range"><i style="--l:${((d.temperature_2m_min - low) / span * 100).toFixed(1)}%;--r:${(100 - (d.temperature_2m_max - low) / span * 100).toFixed(1)}%"></i></div><b>${deg(d.temperature_2m_max)}</b></div>`).join(''));
+      this.#put('.daysbox', days.map((d, i) => `<button type="button" class="day" data-day="${d.time}"><b>${i ? clock.day(d.time) : 'Today'}</b><span title="${escape(skyWords(d.weather_code))}">${icon(skyIcon(d.weather_code))}</span>
+        <span class="wet">${d.precipitation_probability_max >= 10 ? `${Math.round(d.precipitation_probability_max)}%` : ''}${falls[i].snow ? `<small>${snowWords(falls[i].snow, metric)}</small>` : ''}</span><span class="low-t">${deg(d.temperature_2m_min)}</span>
+        <div class="range"><i style="--l:${((d.temperature_2m_min - low) / span * 100).toFixed(1)}%;--r:${(100 - (d.temperature_2m_max - low) / span * 100).toFixed(1)}%"></i></div><b>${deg(d.temperature_2m_max)}</b>${icon('chevron-right')}</button>`).join(''));
     }
     if (hours.length < 3) {
       this.#put('.hoursbox', '');
@@ -342,26 +415,35 @@ class WeatherProApp extends HTMLElement {
     hours[0] = { ...hours[0], temperature_2m: current.temperature_2m, wind_speed_10m: current.wind_speed_10m, wind_direction_10m: current.wind_direction_10m, weather_code: current.weather_code, now: true };
     if (!(this.#wide ? this.#tall : show('hours'))) this.#put('.hoursbox', '');
     else {
-      this.#put('.hoursbox', `<div class="strip hours">${hours.slice(0, 48).map((h) => `<div class="hour"><span>${h.now ? 'Now' : clock.hour(h.time)}</span>${icon(skyIcon(h.weather_code, h.is_day))}
-        <b>${deg(h.temperature_2m)}</b><span class="wet">${h.precipitation_probability >= 10 ? `${Math.round(h.precipitation_probability)}%` : ''}</span><span>${Math.round(h.wind_speed_10m)} ${compass(h.wind_direction_10m)}</span></div>`).join('')}</div>`);
+      this.#put('.hoursbox', `<div class="strip hours">${this.#hours(hours.slice(0, 48), clock)}</div>`);
     }
     if (!show('chart')) { this.#put('.chartbox', ''); return; }
     const parts = dayParts(hours, clock, this.#wide ? Math.min(48, hours.length) : 24);
     const part = parts.find((p) => p.name === this.#part) ?? parts[0];
     this.#put('.chartbox', `<div class="strip hours chips">${parts.map((p) => `<button type="button" data-part="${p.name}" aria-pressed="${p === part}">${p.name}</button>`).join('')}</div>
-      <div class="chart">${this.#chart(hours.slice(part.start, part.end), clock)}</div>`);
-    this.#bindChart(clock);
+      <div class="chart">${this.#chart(hours.slice(part.start, part.end), clock, this.#$('.chartbox').clientWidth)}</div>`);
+    this.#bindChart(this.#$('.chartbox .chart'), hours.slice(part.start, part.end), clock);
   }
 
-  #chart(hours, clock) {
-    const width = Math.max(260, this.#$('.chartbox').clientWidth || 340);
-    const [height, left, right, top, bottom] = [this.#wide ? 190 : 220, 34, 14, 34, 66];
+  #hours(hours, clock) {
+    return hours.map((h) => `<div class="hour"><span>${h.now ? 'Now' : clock.hour(h.time)}</span>${icon(skyIcon(h.weather_code, h.is_day))}
+      <b>${deg(h.temperature_2m)}</b><span class="wet">${h.precipitation_probability >= 10 ? `${Math.round(h.precipitation_probability)}%` : ''}</span><span>${Math.round(h.wind_speed_10m)} ${compass(h.wind_direction_10m)}</span></div>`).join('');
+  }
+
+  /** The same places for the drawing and for the finger on it. */
+  #chartX(hours, wide) {
+    const width = Math.max(260, wide || 340);
+    return { width, left: 34, right: 14, x: (i) => 34 + i / Math.max(1, hours.length - 1) * (width - 48) };
+  }
+
+  #chart(hours, clock, room) {
+    const { width, left, right, x } = this.#chartX(hours, room);
+    const [height, top, bottom] = [this.#wide ? 190 : 220, 34, 66];
     const temps = hours.map((h) => h.temperature_2m);
     const min = Math.floor((Math.min(...temps) - 2) / 5) * 5;
     const max = Math.ceil((Math.max(...temps) + 2) / 5) * 5;
-    const x = (i) => left + i / Math.max(1, hours.length - 1) * (width - left - right);
     const y = (t) => top + (max - t) / (max - min) * (height - top - bottom);
-    const points = this.#points = hours.map((h, i) => ({ x: x(i), y: y(h.temperature_2m), h }));
+    const points = hours.map((h, i) => ({ x: x(i), y: y(h.temperature_2m), h }));
     let line = `M${points[0].x.toFixed(1)},${points[0].y.toFixed(1)}`;
     points.slice(1).forEach((p, i) => {
       const [a, b, d] = [points[Math.max(0, i - 1)], points[i], points[Math.min(points.length - 1, i + 2)]];
@@ -394,13 +476,14 @@ class WeatherProApp extends HTMLElement {
       <line class="cursor" y1="${top - 6}" y2="${floor}" stroke="#fff" stroke-opacity="0"/></svg>`;
   }
 
-  #bindChart(clock) {
-    const chart = this.#$('.chart');
+  #bindChart(chart, hours, clock) {
+    const { x } = this.#chartX(hours, chart.clientWidth);
+    chart.points = hours.map((h, i) => ({ x: x(i), h }));
     if (chart.bound) return;
     chart.bound = true;
     const read = (event) => {
       const left = chart.getBoundingClientRect().left;
-      const near = this.#points.reduce((a, b) => (Math.abs(b.x + left - event.clientX) < Math.abs(a.x + left - event.clientX) ? b : a));
+      const near = chart.points.reduce((a, b) => (Math.abs(b.x + left - event.clientX) < Math.abs(a.x + left - event.clientX) ? b : a));
       const { h } = near;
       chart.querySelector('.read').textContent = `${h.now ? 'Now' : clock.hour(h.time)}: ${deg(h.temperature_2m)}, rain ${Math.round(h.precipitation_probability)}%, wind ${Math.round(h.wind_speed_10m)} ${compass(h.wind_direction_10m)}`;
       const cursor = chart.querySelector('.cursor');
@@ -417,10 +500,52 @@ class WeatherProApp extends HTMLElement {
     });
   }
 
-  #renderAlert() {
+  #openDay(time) {
+    this.#day = time;
+    this.#renderPage();
+    this.#$('.page').scrollTop = 0;
+  }
+
+  #renderDay() {
+    const data = this.#data;
+    const { metric } = data;
+    const now = Date.now() / 1000;
+    const clock = clocks(data.tz);
+    const fall = snowDays(data, now).find((f) => f.day.time === this.#day);
+    if (!fall) { this.#day = null; this.#$('.page').hidden = true; return; } // the day is over
+    const { day } = fall;
+    const hours = hoursOf(data, day, now);
+    const speed = metric ? 'km/h' : 'mph';
+    const long = new Intl.DateTimeFormat('en-US', { timeZone: data.tz, weekday: 'long', month: 'long', day: 'numeric' });
+    const round = (value) => (value == null ? '–' : Math.round(value));
+    const wet = day.precipitation_sum ?? 0;
+    const [snow, ice] = [snowWords(fall.snow, metric), iceWords(fall.ice, metric)];
+    this.#put('.page', `<button type="button" class="back" data-do="back">${icon('arrow-left')}Weather</button>
+      <div class="daytop">${icon(skyIcon(day.weather_code))}<div><h1>${escape(long.format(new Date(day.time * 1000)))}</h1>
+        <p>${escape(skyWords(day.weather_code))} · High ${deg(day.temperature_2m_max)} · Low ${deg(day.temperature_2m_min)}</p></div></div>
+      <div class="strip tiles">${[
+        tile('Chance of rain or snow', round(day.precipitation_probability_max), '%'),
+        tile('Rain and melted snow', metric ? wet.toFixed(1) : wet.toFixed(2), metric ? 'mm' : 'in'),
+        snow ? tile('Snow to come', snow) : '',
+        ice ? tile('Ice to come', ice) : '',
+        tile('Wind up to', round(day.wind_speed_10m_max), speed),
+        tile('Gusts up to', round(day.wind_gusts_10m_max), speed),
+        day.uv_index_max == null ? '' : tile('UV index', round(day.uv_index_max), uvWords(day.uv_index_max)),
+        tile('Sunrise', clock.time(day.sunrise)),
+        tile('Sunset', clock.time(day.sunset)),
+      ].join('')}</div>
+      ${hours.length > 2 ? `<section><h2>Temperature and chance of rain</h2><div class="chart">${this.#chart(hours, clock, this.#$('.page').clientWidth - 2 * this.#side())}</div></section>` : ''}
+      ${hours.length ? `<section><h2>Hour by hour</h2><div class="strip hours">${this.#hours(hours, clock)}</div></section>` : ''}`);
+    if (hours.length > 2) this.#bindChart(this.#$('.page .chart'), hours, clock);
+  }
+
+  #side() { return parseFloat(getComputedStyle(this.#$('.page')).paddingLeft) || 16; }
+
+  #renderPage() {
     const page = this.#$('.page');
-    page.hidden = !this.#alert || !this.#data;
+    page.hidden = !(this.#alert || this.#day) || !this.#data;
     if (page.hidden) return;
+    if (!this.#alert) { this.#renderDay(); return; }
     const now = Date.now() / 1000;
     const clock = clocks(this.#data.tz);
     // An old notification may name an alert that has a newer wording by now.
@@ -442,10 +567,13 @@ class WeatherProApp extends HTMLElement {
   // Map
 
   #startMap() {
+    if (this.#map) this.#map.run = this.#data.radar_run;
     if (this.#map || !this.isConnected) return;
     const map = this.#map = new WeatherMap(this.#$('.map'), {
       place: this.#data.place,
       metric: this.#data.metric,
+      run: this.#data.radar_run,
+      time: (seconds) => clocks(this.#data.tz).time(seconds),
       getGrid: () => (this.#get ? this.#get('weather_pro/grid') : Promise.reject(new Error('signed out'))),
       onChange: () => this.#renderMapButtons(),
     });
@@ -458,6 +586,15 @@ class WeatherProApp extends HTMLElement {
     const layers = this.#map?.layers ?? {};
     for (const button of this.#root.querySelectorAll('[data-layer]')) button.setAttribute('aria-pressed', Boolean(layers[button.dataset.layer]));
     this.#put('.play', `${icon(this.#map?.playing ? 'pause' : 'play')}${escape(this.#map?.radarLabel || 'Play radar')}`);
+    const steps = this.#map?.steps ?? [];
+    this.#$('.play').classList.toggle('coming', Boolean(layers.radar) && this.#map.at > 0);
+    const time = this.#$('.time');
+    time.hidden = !layers.radar;
+    const slider = time.firstElementChild;
+    slider.max = Math.max(1, steps.length - 1);
+    slider.value = Math.max(0, steps.indexOf(this.#map?.at));
+    slider.setAttribute('aria-valuetext', this.#map?.radarLabel ?? '');
+    slider.style.setProperty('--now', `${steps.length ? steps.indexOf(0) / (steps.length - 1) * 100 : 100}%`);
     const on = ['radar', 'temp', 'wind'].filter((name) => layers[name]).slice(0, this.#wide ? 3 : 2);
     this.#put('.legend', this.#map?.missing ? 'Map layer not available now' : `<span class="keys" style="padding:0">${on.map((name) => {
       const [from, to, colors] = LEGENDS[name];
@@ -471,11 +608,13 @@ class WeatherProApp extends HTMLElement {
   #click(event) {
     const button = event.target.closest('button');
     if (!button) return;
-    const { do: act, layer, tab, part, alert } = button.dataset;
+    const { do: act, layer, tab, part, alert, day } = button.dataset;
     if (layer) this.#map?.toggle(layer);
     else if (tab) { this.#tab = tab; this.#render(); }
     else if (part) { this.#part = part; this.#render(); }
     else if (alert) { this.alert = alert; this.#$('.page').scrollTop = 0; this.#tell('alert-opened', alert); }
+    else if (day) this.#openDay(Number(day));
+    else if (act === 'back' && this.#day) this.#openDay(null);
     else if (act === 'back') { this.alert = null; this.#tell('alert-closed'); }
     else if (act === 'reload') { this.#load(); this.#map?.refresh(); }
     else if (act === 'play') { if (this.#map?.playing) this.#map.pause(); else this.#map?.play(); this.#renderMapButtons(); }

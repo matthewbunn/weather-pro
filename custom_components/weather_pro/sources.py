@@ -4,7 +4,8 @@ The place is rounded to two decimals (about half a mile) before it leaves the ho
 """
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -13,6 +14,9 @@ import aiohttp
 FORECAST = "https://api.open-meteo.com/v1/forecast"
 AIR = "https://air-quality-api.open-meteo.com/v1/air-quality"
 ALERTS = "https://api.weather.gov/alerts/active"
+POINTS = "https://api.weather.gov/points"
+# Says which run of the forecast radar has its pictures ready, up to 18 hours ahead.
+RADAR_RUN = "https://mesonet.agron.iastate.edu/data/gis/images/4326/hrrr/refd_1080.json"
 TIMEOUT = aiohttp.ClientTimeout(total=20)
 # weather.gov asks every program to name itself.
 AGENT = {"User-Agent": "weather-pro-home-assistant"}
@@ -24,11 +28,14 @@ CURRENT = (
 )
 HOURLY = (
     "temperature_2m,precipitation_probability,precipitation,weather_code,is_day,"
-    "wind_speed_10m,wind_direction_10m"
+    "wind_speed_10m,wind_direction_10m,wind_gusts_10m,apparent_temperature,snowfall"
 )
+# Open-Meteo gives these for the time before each step; the app wants the time after it.
+BEFORE = ("precipitation_probability", "precipitation", "snowfall")
 DAILY = (
     "weather_code,temperature_2m_max,temperature_2m_min,"
-    "precipitation_probability_max,precipitation_sum,sunrise,sunset"
+    "precipitation_probability_max,precipitation_sum,sunrise,sunset,"
+    "wind_speed_10m_max,wind_gusts_10m_max,uv_index_max"
 )
 GRID_ROWS = 9
 GRID_COLS = 11
@@ -71,7 +78,7 @@ def _rows(block: dict[str, list]) -> list[dict[str, Any]]:
 async def forecast(
     session: aiohttp.ClientSession, lat: float, lon: float, metric: bool
 ) -> dict[str, Any]:
-    """Read current weather, the next hour, 48 hours and 8 days."""
+    """Read current weather, the next two hours, and 8 days by the hour."""
     place = {"latitude": round(lat, 2), "longitude": round(lon, 2)}
     raw, air = await asyncio.gather(
         _get(
@@ -83,8 +90,8 @@ async def forecast(
                 "hourly": HOURLY,
                 "daily": DAILY,
                 "minutely_15": "precipitation",
-                "forecast_minutely_15": 8,
-                "forecast_hours": 48,
+                "forecast_minutely_15": 12,
+                "past_days": 1,
                 "forecast_days": 8,
                 "timezone": "auto",
                 "timeformat": "unixtime",
@@ -98,13 +105,73 @@ async def forecast(
         raise raw
     # Air quality is extra: without it the rest still shows.
     aqi = None if isinstance(air, BaseException) else air["current"].get("us_aqi")
+    hourly = raw["hourly"]
+    for name in BEFORE:
+        hourly[name] = [*hourly[name][1:], hourly[name][-1]]
+    running = raw["current"]["time"] - 3600
+    yesterday, *daily = _rows(raw["daily"])
     return {
         "tz": raw["timezone"],
         "current": {**raw["current"], "aqi": aqi},
-        "minutely": _rows(raw["minutely_15"]),
-        "hourly": _rows(raw["hourly"]),
-        "daily": _rows(raw["daily"]),
+        "minutely": [
+            {**step, "time": step["time"] - 900} for step in _rows(raw["minutely_15"])
+        ],
+        "hourly": [hour for hour in _rows(hourly) if hour["time"] > running],
+        "yesterday": yesterday,
+        "daily": daily,
     }
+
+
+def _span(text: str) -> tuple[int, int]:
+    """Read "2026-12-29T00:00:00+00:00/PT6H" as a start and an end."""
+    start, length = text.split("/")
+    found = re.fullmatch(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?", length)
+    if not found:
+        raise ValueError(f"Unknown length of time: {length}")
+    days, hours, minutes = (int(part or 0) for part in found.groups())
+    begin = int(datetime.fromisoformat(start).timestamp())
+    lasts = timedelta(days=days, hours=hours, minutes=minutes)
+    return begin, begin + int(lasts.total_seconds())
+
+
+async def snow_address(
+    session: aiohttp.ClientSession, lat: float, lon: float
+) -> str | None:
+    """Find the official forecast of the place. There is none outside the United States."""
+    try:
+        raw = await _get(session, f"{POINTS}/{round(lat, 2)},{round(lon, 2)}", {}, AGENT)
+    except aiohttp.ClientResponseError as err:
+        if err.status in (400, 404):
+            return None
+        raise
+    return raw["properties"]["forecastGridData"]
+
+
+async def snow(
+    session: aiohttp.ClientSession, address: str, metric: bool
+) -> dict[str, Any]:
+    """Read how much snow and ice the National Weather Service expects, and when.
+
+    Snow is in inches or centimeters, ice in inches or millimeters.
+    """
+    raw = (await _get(session, address, {}, AGENT))["properties"]
+    answer: dict[str, Any] = {}
+    for name, layer, unit in (
+        ("snow", "snowfallAmount", 10 if metric else 25.4),
+        ("ice", "iceAccumulation", 1 if metric else 25.4),
+    ):
+        spans = [(*_span(v["validTime"]), v["value"] or 0) for v in raw[layer]["values"]]
+        answer[name] = [[a, b, value / unit] for a, b, value in spans if value]
+        if name == "snow":
+            # Nothing official is known after this, which is not the same as no snow.
+            answer["until"] = max((b for _, b, _ in spans), default=0)
+    return answer
+
+
+async def radar_run(session: aiohttp.ClientSession) -> int:
+    """Return when the newest complete forecast radar was started."""
+    raw = await _get(session, RADAR_RUN, {})
+    return int(datetime.fromisoformat(raw["model_init_utc"]).timestamp())
 
 
 def _official_page(props: dict[str, Any]) -> str:
